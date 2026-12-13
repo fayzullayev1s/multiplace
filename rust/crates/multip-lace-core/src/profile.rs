@@ -329,6 +329,11 @@ mod op_tests {
 
     #[test]
     fn exporting_a_profile_outside_home_is_refused_not_empty() {
+        // On Windows the temp folder is inside the home folder, so there is no "outside" to test with.
+        let home = directories::BaseDirs::new().unwrap().home_dir().to_path_buf();
+        if std::env::temp_dir().starts_with(&home) {
+            return;
+        }
         with_root(|| {
             seed(APP, "elsewhere", "x");
             let zip = std::env::temp_dir().join(format!("ma-empty-{}.zip", std::process::id()));
