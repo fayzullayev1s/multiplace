@@ -22,9 +22,9 @@ app/dist/
 *.tgz
 *.zip
 *.dmg
-multiapp-backup-*
-multiapp-export-*
-multiapp-session-*
+multip-lace-backup-*
+multip-lace-export-*
+multip-lace-session-*
 registry.local
 migrate-cache
 
@@ -40,4 +40,4 @@ rust/target.noindex/
 uipreview/
 
 # Tauri build output — regenerated on every build
-rust/crates/multiapp-gui/gen/
+rust/crates/multip-lace-gui/gen/

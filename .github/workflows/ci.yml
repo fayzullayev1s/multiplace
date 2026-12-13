@@ -37,10 +37,10 @@ jobs:
           workspaces: rust
 
       - name: Lint
-        run: cargo clippy -p multiapp-core -p multiapp-cli --all-targets -- -D warnings
+        run: cargo clippy -p multip-lace-core -p multip-lace-cli --all-targets -- -D warnings
 
       - name: Unit tests
-        run: cargo test -p multiapp-core --lib
+        run: cargo test -p multip-lace-core --lib
 
       # The important one. On Windows this drives Edge; on Linux it skips unless a browser is present.
       - name: Integration test against a real app
@@ -57,13 +57,13 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: multiapp.exe
+            artifact: multip-lace.exe
           - os: macos-latest
             target: aarch64-apple-darwin
-            artifact: multiapp
+            artifact: multip-lace
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact: multiapp
+            artifact: multip-lace
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -72,17 +72,17 @@ jobs:
           workspaces: rust
 
       - name: Build release
-        run: cargo build --release -p multiapp-cli --bin multiapp
+        run: cargo build --release -p multip-lace-cli --bin multip-lace
 
       - name: Stage artifact
         shell: bash
         run: |
           mkdir -p dist
-          cp "target/release/${{ matrix.artifact }}" "dist/multiapp-${{ matrix.target }}${{ matrix.os == 'windows-latest' && '.exe' || '' }}"
+          cp "target/release/${{ matrix.artifact }}" "dist/multip-lace-${{ matrix.target }}${{ matrix.os == 'windows-latest' && '.exe' || '' }}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: multiapp-${{ matrix.target }}
+          name: multip-lace-${{ matrix.target }}
           path: rust/dist/*
           if-no-files-found: error
 
@@ -97,19 +97,19 @@ jobs:
           - os: windows-latest
             # cargo names the binary after the CRATE; tauri.conf's productName only renames the
             # bundled installer, not target/release/<bin>
-            artifact: multiapp-gui.exe
-            shipped: Multiapp.exe
-            name: multiapp-gui-windows
+            artifact: multip-lace-gui.exe
+            shipped: MultiP-lace.exe
+            name: multip-lace-gui-windows
           - os: macos-latest
-            artifact: multiapp-gui
-            shipped: Multiapp
-            name: multiapp-gui-macos
+            artifact: multip-lace-gui
+            shipped: MultiP-lace
+            name: multip-lace-gui-macos
           # 22.04, not latest: an AppImage only runs on systems with a glibc at least as new as
           # the one it was built against, so the older base reaches more distros.
           - os: ubuntu-22.04
-            artifact: multiapp-gui
-            shipped: Multiapp-linux-x86_64
-            name: multiapp-gui-linux
+            artifact: multip-lace-gui
+            shipped: MultiP-lace-linux-x86_64
+            name: multip-lace-gui-linux
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -130,12 +130,12 @@ jobs:
             librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev patchelf file
 
       - name: Build the desktop UI
-        run: cargo build --release -p multiapp-gui
+        run: cargo build --release -p multip-lace-gui
 
       # The window runs under a CSP that drops inline style attributes; this is the test that
       # keeps them out of the UI. It lives in the GUI crate, which no other job builds.
       - name: Test the desktop UI
-        run: cargo test -p multiapp-gui
+        run: cargo test -p multip-lace-gui
 
       # The bundler is what produces an INSTALLER. A bare .exe is registered nowhere by Windows, so
       # it never lands in the Start Menu; the NSIS installer creates the Start Menu entry, the icon
@@ -148,7 +148,7 @@ jobs:
       # No continue-on-error here: the previous attempt failed on a bad flag and the job still went
       # green, shipping an artifact with no installer in it.
       - name: Bundle installer
-        working-directory: rust/crates/multiapp-gui
+        working-directory: rust/crates/multip-lace-gui
         run: cargo tauri build
 
       - name: Stage

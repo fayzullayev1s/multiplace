@@ -1,4 +1,4 @@
-# Multiapp — Backup & Migrate Feature Spec (v0.1 design)
+# MultiP-lace — Backup & Migrate Feature Spec (v0.1 design)
 
 **Status:** design only — no code yet · **Date:** 2026-07-20
 **Grounded in:** `experiments/E12-migratability.md`
@@ -40,10 +40,10 @@ honestly as *content + re-login*. Never imply logins teleport.
 ## 3. Commands (proposed)
 
 ```
-multiapp backup  <app> [out.tar.zst]        # archive an app's local data (caches excluded by default)
-multiapp restore <app> <archive> [--force]  # quit app → stage current data → restore
-multiapp migrate-list                        # per-app migratable verdicts on this machine
-multiapp backup  <app> --include-cache       # opt in to the big media/vm caches
+multip-lace backup  <app> [out.tar.zst]        # archive an app's local data (caches excluded by default)
+multip-lace restore <app> <archive> [--force]  # quit app → stage current data → restore
+multip-lace migrate-list                        # per-app migratable verdicts on this machine
+multip-lace backup  <app> --include-cache       # opt in to the big media/vm caches
 ```
 
 - Operates on the app's **real data locations** (not a profile dir) — this is machine-level backup.
@@ -104,7 +104,7 @@ Extend the existing registry entry with a backup block (illustrative):
 
 1. Read manifest; **warn** if the archive's app version differs from the installed one.
 2. Require the app to be **quit**.
-3. **Stage current data**: move the existing `dataPaths` into `~/…/Multiapp/Trash/restore-backup-<ts>/`
+3. **Stage current data**: move the existing `dataPaths` into `~/…/MultiP-lace/Trash/restore-backup-<ts>/`
    (recoverable) — never overwrite in place.
 4. Extract archive to the real locations.
 5. On cross-machine restore, print the honest note: "History restored. You'll be asked to sign in
@@ -130,6 +130,6 @@ Extend the existing registry entry with a backup block (illustrative):
 
 ## 10. Positioning
 
-This makes Multiapp *"profiles **and** backup/migrate"* — and the backup half applies to **far more
+This makes MultiP-lace *"profiles **and** backup/migrate"* — and the backup half applies to **far more
 apps** than profiles do (anything with file-based local data, sandboxed or not). Worth a line in the
 README once shipped.

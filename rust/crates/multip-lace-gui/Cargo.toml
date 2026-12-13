@@ -1,0 +1,28 @@
+[package]
+name = "multip-lace-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "MultiP-lace desktop UI"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+multip-lace-core = { path = "../multip-lace-core" }
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-notification = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# the panel's fade: the same crates tauri already brings
+objc2 = "0.6"
+objc2-foundation = "0.3"
+
+[features]
+# keeps `cargo build` honest about the webview backend on each platform
+default = []

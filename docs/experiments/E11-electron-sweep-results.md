@@ -41,7 +41,7 @@ statics are conclusive). Skipped per decision — adapter should list it as unsu
 Electron 18 honoring the flag while Electron 22 ignores it means the failure is **app-specific, not
 version-gated**: HDRezka-Client (the author's own Electron+Vue3 app) almost certainly calls
 `app.setPath('userData', …)` in its main process, which overrides the switch (🟡 — verifiable in its
-source at `AI - automating systems/HDRezka client/` when convenient; worth checking during the
+source at `~/Documents/Claude/Apps & Tools/hdrezka-client/` when convenient; worth checking during the
 planned rewrite).
 
 **Revised adapter rule:** treat `--user-data-dir=` as the default mechanism for ALL Electron apps

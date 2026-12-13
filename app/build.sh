@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Build Multiapp.app (menu-bar) + designed DMG — no Xcode needed, just Command Line Tools.
+# Build MultiP-lace.app (menu-bar) + designed DMG — no Xcode needed, just Command Line Tools.
 # Usage: bash build.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APPVER="0.3.6"
+APPVER="0.4.0"
 # ".noindex" keeps Spotlight out: macOS skips any folder whose name ends in it. Without it every
-# staged copy of Multiapp.app below shows up as its own hit in Spotlight and Launchpad.
+# staged copy of MultiP-lace.app below shows up as its own hit in Spotlight and Launchpad.
 BUILD="build.noindex"
-APP="$BUILD/Multiapp.app"
+APP="$BUILD/MultiP-lace.app"
 DIST="dist"
-VOL="Multiapp"
+VOL="MultiP-lace"
 
 # ---------------------------------------------------------------- assets
 if [ ! -f assets/icon_1024.png ] || [ ! -f assets/dmg-bg.png ]; then
@@ -32,16 +32,16 @@ iconutil -c icns "$ICONSET" -o "$BUILD/AppIcon.icns"
 # ---------------------------------------------------------------- app bundle
 echo "— compiling (swiftc)…"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O -o "$APP/Contents/MacOS/Multiapp" Multiapp.swift
+swiftc -O -o "$APP/Contents/MacOS/MultiP-lace" MultiP-lace.swift
 cp "$BUILD/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>com.multiapp.menubar</string>
-  <key>CFBundleName</key><string>Multiapp</string>
-  <key>CFBundleExecutable</key><string>Multiapp</string>
+  <key>CFBundleIdentifier</key><string>com.multiplace.menubar</string>
+  <key>CFBundleName</key><string>MultiP-lace</string>
+  <key>CFBundleExecutable</key><string>MultiP-lace</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$APPVER</string>
@@ -54,16 +54,16 @@ PLIST
 echo "— ad-hoc signing…"
 codesign --force -s - "$APP"
 
-# The Tauri GUI (com.multiapp.desktop) installs itself as "Multiapp" too. Two different apps
+# The Tauri GUI (com.multiplace.desktop) installs itself as "MultiP-lace" too. Two different apps
 # under one name and one icon are indistinguishable in Launchpad and Spotlight, so the locally
 # installed menu-bar copy carries a distinct display name. The DMG payload is left alone — it
-# still ships as plain Multiapp.app.
-INSTALLED="$HOME/Applications/Multiapp Menu Bar.app"
+# still ships as plain MultiP-lace.app.
+INSTALLED="$HOME/Applications/MultiP-lace Menu Bar.app"
 echo "— installing to $INSTALLED…"
-rm -rf "$INSTALLED" "$HOME/Applications/Multiapp.app"
+rm -rf "$INSTALLED" "$HOME/Applications/MultiP-lace.app"
 cp -R "$APP" "$INSTALLED"
-/usr/libexec/PlistBuddy -c 'Set :CFBundleName "Multiapp Menu Bar"' "$INSTALLED/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string "Multiapp Menu Bar"' "$INSTALLED/Contents/Info.plist" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c 'Set :CFBundleName "MultiP-lace Menu Bar"' "$INSTALLED/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string "MultiP-lace Menu Bar"' "$INSTALLED/Contents/Info.plist" 2>/dev/null || true
 codesign --force -s - "$INSTALLED"   # the plist edit invalidates the signature copied from $APP
 
 # ---------------------------------------------------------------- designed DMG
@@ -77,7 +77,7 @@ sips -s dpiHeight 144 -s dpiWidth 144 "$STAGE/.background/bg.png" >/dev/null   #
 cp "$BUILD/AppIcon.icns" "$STAGE/.VolumeIcon.icns"
 
 echo "— creating writable DMG…"
-# eject any stale Multiapp volumes first — a pre-mounted one makes the Finder
+# eject any stale MultiP-lace volumes first — a pre-mounted one makes the Finder
 # script target the WRONG (read-only) disk → -10006 (hit this the hard way)
 for v in /Volumes/"$VOL"*; do [ -d "$v" ] && hdiutil detach "$v" -force >/dev/null 2>&1 || true; done
 RW="$BUILD/rw.dmg"
@@ -106,7 +106,7 @@ tell application "Finder"
     -- their Finder labels stay dark-on-black under the icons → near-invisible.
     set label position of viewOpts to bottom
     set background picture of viewOpts to file ".background:bg.png"
-    set position of item "Multiapp.app" of container window to {140, 165}
+    set position of item "MultiP-lace.app" of container window to {140, 165}
     set position of item "Applications" of container window to {420, 165}
     close
     open
@@ -119,14 +119,14 @@ sync
 hdiutil detach "$MNT" >/dev/null
 
 echo "— compressing final DMG…"
-rm -f "$DIST/Multiapp-$APPVER.dmg"
-hdiutil convert "$RW" -format UDZO -o "$DIST/Multiapp-$APPVER.dmg" >/dev/null
+rm -f "$DIST/MultiP-lace-$APPVER.dmg"
+hdiutil convert "$RW" -format UDZO -o "$DIST/MultiP-lace-$APPVER.dmg" >/dev/null
 rm -f "$RW"
 
 echo
 echo "done:"
-echo "  app:  ~/Applications/Multiapp Menu Bar.app   (menu-bar icon after launch)"
-echo "  dmg:  $(cd "$DIST" && pwd)/Multiapp-$APPVER.dmg"
+echo "  app:  ~/Applications/MultiP-lace Menu Bar.app   (menu-bar icon after launch)"
+echo "  dmg:  $(cd "$DIST" && pwd)/MultiP-lace-$APPVER.dmg"
 echo
 echo "note: ad-hoc signed — fine on THIS Mac. Distributing to others needs a"
 echo "Developer ID + notarization (Apple Developer Program, \$99/yr)."

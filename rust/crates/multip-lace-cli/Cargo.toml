@@ -1,0 +1,12 @@
+[package]
+name = "multip-lace-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "multip-lace"
+path = "src/main.rs"
+
+[dependencies]
+multip-lace-core = { path = "../multip-lace-core" }

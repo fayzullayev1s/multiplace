@@ -2364,15 +2364,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "multiapp-cli"
-version = "0.3.6"
+name = "multip-lace-cli"
+version = "0.4.0"
 dependencies = [
- "multiapp-core",
+ "multip-lace-core",
 ]
 
 [[package]]
-name = "multiapp-core"
-version = "0.3.6"
+name = "multip-lace-core"
+version = "0.4.0"
 dependencies = [
  "directories",
  "rusqlite",
@@ -2384,10 +2384,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "multiapp-gui"
-version = "0.3.6"
+name = "multip-lace-gui"
+version = "0.4.0"
 dependencies = [
- "multiapp-core",
+ "multip-lace-core",
+ "objc2",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "tauri",

@@ -1,0 +1,19 @@
+{
+  "productName": "MultiP-lace Menu Bar",
+  "identifier": "com.multiplace.menubar",
+  "app": {
+    "windows": []
+  },
+  "bundle": {
+    "macOS": {
+      "infoPlist": "Info.menubar.plist"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/fayzullayev1s/multip-lace/releases/latest/download/latest-menubar.json"
+      ]
+    }
+  }
+}

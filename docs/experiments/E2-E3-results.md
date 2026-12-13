@@ -11,13 +11,13 @@
 Durable profile at the product's proposed location (not scratchpad):
 
 ```
-~/Library/Application Support/Multiapp/Profiles/claude/e2-test/
+~/Library/Application Support/MultiP-lace/Profiles/claude/e2-test/
 ```
 
 Launch command (the verified recipe):
 
 ```bash
-open -n /Applications/Claude.app --args --user-data-dir="$HOME/Library/Application Support/Multiapp/Profiles/claude/e2-test"
+open -n /Applications/Claude.app --args --user-data-dir="$HOME/Library/Application Support/MultiP-lace/Profiles/claude/e2-test"
 ```
 
 No `HOME` override, **no Keychains symlink, no env vars at all** — flag only, equals form.
@@ -58,7 +58,7 @@ The entire E2/E3 flow ran with **no** `~/Library/Keychains` symlink and no `HOME
 login, safeStorage encryption, and post-restart decryption all worked.
 
 **Verdict: PASS (for Claude) — the symlink is vestigial.** Keychain access goes through `securityd`
-via the user session, not through `$HOME` path resolution. Design decision confirmed: Multiapp will
+via the user session, not through `$HOME` path resolution. Design decision confirmed: MultiP-lace will
 never touch Keychains paths. (Native Keychain-auth apps remain a different story — see E4/E6.)
 
 ## Operational notes for the adapter
