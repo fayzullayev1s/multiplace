@@ -41,7 +41,7 @@ pub fn root() -> Result<PathBuf, Error> {
     Ok(new)
 }
 
-/// What the app was called before, newest first: 0.4.0, and up to 0.3.6. Kept in this one place:
+/// What the app was called before, newest first: the first 0.4.0 builds, and up to 0.3.6. Kept in this one place:
 /// without it, clones made by those versions would seem to be gone after an update.
 const EARLIER_NAMES: [&str; 2] = ["MultiP-lace", "Multiapp"];
 
