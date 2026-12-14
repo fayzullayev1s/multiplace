@@ -165,7 +165,7 @@ func makeDMGBackground() -> NSImage {
     }
 
     // title + subtitle (coordinates in @2x pixels; Finder origin bottom-left)
-    text("MultiP-lace", size: 64, weight: .bold, color: .white, at: NSPoint(x: W/2, y: H-140), centered: true)
+    text("MultiPlace", size: 64, weight: .bold, color: .white, at: NSPoint(x: W/2, y: H-140), centered: true)
     text("one app · many profiles", size: 30, weight: .regular,
          color: NSColor(calibratedWhite: 0.68, alpha: 0.85),
          at: NSPoint(x: W/2, y: H-196), centered: true)

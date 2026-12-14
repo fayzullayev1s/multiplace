@@ -1,4 +1,4 @@
-<h1 align="center">MultiP-lace</h1>
+<h1 align="center">MultiPlace</h1>
 
 <p align="center">
   <b>Run several independent profiles of the same desktop app — separate logins, cookies and
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fayzullayev1s/multip-lace/releases/latest"><b>Download the latest version</b></a>
+  <a href="https://github.com/fayzullayev1s/multiplace/releases/latest"><b>Download the latest version</b></a>
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 ---
 
 <p align="center">
-  <img src="app/assets/icon_1024.png" alt="MultiP-lace" width="128">
+  <img src="app/assets/icon_1024.png" alt="MultiPlace" width="128">
 </p>
 
 <p align="center">
@@ -34,30 +34,30 @@
 </p>
 
 ```console
-$ multip-lace new "Google Chrome" work
+$ multiplace new "Google Chrome" work
 created Google Chrome/work
-  ~/Library/Application Support/MultiP-lace/Profiles/Google Chrome/work
-launch it:  multip-lace launch "Google Chrome" "work"
+  ~/Library/Application Support/MultiPlace/Profiles/Google Chrome/work
+launch it:  multiplace launch "Google Chrome" "work"
 
-$ multip-lace launch "Google Chrome" work
+$ multiplace launch "Google Chrome" work
 launched Google Chrome/work
 
-$ multip-lace list
+$ multiplace list
 APP                PROFILE                STATE
 Google Chrome      personal               stopped
 Google Chrome      work                   running
 
-$ multip-lace stop "Google Chrome" work
+$ multiplace stop "Google Chrome" work
 Google Chrome/work stopped
 
-$ multip-lace list
+$ multiplace list
 APP                PROFILE                STATE
 Google Chrome      personal               stopped
 Google Chrome      work                   stopped
 ```
 
 <p align="center">
-  <sub>Not a mock-up — real output from <code>multip-lace</code> against a real Chrome install. The
+  <sub>Not a mock-up — real output from <code>multiplace</code> against a real Chrome install. The
   author's own everyday Chrome was running throughout and was still running afterwards: profiles are
   matched on the whole <code>--user-data-dir</code> value, so stopping one never reaches another
   instance.</sub>
@@ -67,8 +67,8 @@ Google Chrome      work                   stopped
 
 ## Contents
 
-- [What MultiP-lace is](#what-multip-lace-is)
-- [What MultiP-lace is not](#what-multip-lace-is-not)
+- [What MultiPlace is](#what-multiplace-is)
+- [What MultiPlace is not](#what-multiplace-is-not)
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Compatibility](#compatibility)
@@ -82,9 +82,9 @@ Google Chrome      work                   stopped
 
 ---
 
-## What MultiP-lace is
+## What MultiPlace is
 
-MultiP-lace gives one installed application several independent identities. A second Claude account,
+MultiPlace gives one installed application several independent identities. A second Claude account,
 a work Notion beside a personal one, three Chrome profiles that are genuinely three browsers —
 each with its own login, cookies, local storage and settings, all from the single copy of the app
 already on your machine.
@@ -95,10 +95,10 @@ the **login session**, so that reinstalling an app does not mean signing in to e
 Three properties shape every decision in it:
 
 **The app is never modified.** No binary patching, no re-signing, no injected libraries, no copied
-bundles. MultiP-lace launches the app you already have with one extra command-line flag. That is the
+bundles. MultiPlace launches the app you already have with one extra command-line flag. That is the
 whole mechanism, and it is why an app update never breaks a profile.
 
-**Credential stores are never touched.** MultiP-lace does not read, write, export or decrypt anything
+**Credential stores are never touched.** MultiPlace does not read, write, export or decrypt anything
 in the macOS Keychain or Windows Credential Manager. This is a deliberate limit with a visible
 consequence — logins do not travel to another machine — and the tool says so rather than pretending
 otherwise.
@@ -107,7 +107,7 @@ otherwise.
 that do not work say why. Gemini is listed as unsupported because deleting every one of its session
 files left it still signed in; that is a measurement, not an assumption.
 
-## What MultiP-lace is not
+## What MultiPlace is not
 
 It is **not a sandbox and not a security boundary.** Profiles run as the same user, with the same
 Keychain and the same TCC permission grants. They isolate *sessions*, not *privileges*. A profile
@@ -120,7 +120,7 @@ the service's terms, not for this tool.
 
 It does **not work for every app** — see [Compatibility](#compatibility). Sandboxed apps, native
 apps with no web layer, and apps that override their own data directory in code cannot be profiled
-by any flag, and MultiP-lace reports those as unsupported rather than failing quietly.
+by any flag, and MultiPlace reports those as unsupported rather than failing quietly.
 
 ---
 
@@ -141,8 +141,8 @@ by any flag, and MultiP-lace reports those as unsupported rather than failing qu
 | **Claude Code sessions** | Copy chosen sessions between profiles as a true copy — new session ids and a duplicated transcript — because transcripts live outside the profile and sharing one is a live-session collision |
 | **Codex and Antigravity chats** | Copy chosen chats from the main app to a clone, back, or between clones. Reads only what is stored on this computer; the originals are never changed, and a chat already there is left alone |
 | **Desktop app** | A Tauri window on macOS, Windows and Linux: every app with its clones, several clones at once, launch/stop, rename, copy, delete, backup and restore. English, O'zbek and Russian; dark, light or system theme |
-| **Portable core** | `multip-lace-core` carries profiles, process matching, app-data discovery and the archive format; `multip-lace-cli` exposes `new · launch · list · stop · where`. One codebase for all three platforms |
-| **Safety** | Type-to-confirm deletes, staged Trash instead of `rm`, a containment guard that refuses any path outside MultiP-lace's own root, and graceful quit that never force-kills |
+| **Portable core** | `multiplace-core` carries profiles, process matching, app-data discovery and the archive format; `multiplace-cli` exposes `new · launch · list · stop · where`. One codebase for all three platforms |
+| **Safety** | Type-to-confirm deletes, staged Trash instead of `rm`, a containment guard that refuses any path outside MultiPlace's own root, and graceful quit that never force-kills |
 
 ### Not built yet
 
@@ -157,14 +157,14 @@ and the Windows installer is unsigned, so both warn on first run.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  MultiP-lace.app           the desktop window (Tauri 2)      │
-│  MultiP-lace Menu Bar.app  the same UI from the menu bar     │
+│  MultiPlace.app           the desktop window (Tauri 2)      │
+│  MultiPlace Menu Bar.app  the same UI from the menu bar     │
 └───────────────────────────────┬──────────────────────────────┘
                                 │ never touches profiles directly
 ┌───────────────────────────────▼──────────────────────────────┐
-│  multip-lace  (bash)      27 commands — macOS only              │
-│  rust/multip-lace-gui     the desktop window (Tauri 2)          │
-│  rust/multip-lace-cli     new · launch · list · stop · where    │
+│  multiplace  (bash)      27 commands — macOS only              │
+│  rust/multiplace-gui     the desktop window (Tauri 2)          │
+│  rust/multiplace-cli     new · launch · list · stop · where    │
 └───────────────┬──────────────────────────────┬───────────────┘
 ┌───────────────▼──────────────┐ ┌─────────────▼───────────────┐
 │  the launch lever            │ │  the data layer              │
@@ -205,7 +205,7 @@ Verified on macOS. Every verdict below came from actually running the app.
 |---|---|
 | **Supported** | Claude · Notion · Notion Calendar · GitHub Desktop · Visual Studio Code · Antigravity (macOS only) · Antigravity IDE · ChatGPT (with Codex; tested on macOS) · OpenMTP · Google Chrome · Firefox · Telegram Desktop |
 | **Unsupported** | Gemini and ChatGPT Classic (native, no isolation lever) · Telegram for macOS (sandboxed — its container is keyed to the bundle id and cannot be redirected) · HDRezka-Client (overrides its own `userData` path in code, so the flag is ignored) |
-| **Untested** | anything `scan` discovers — run `multip-lace probe <app>` and it records the result |
+| **Untested** | anything `scan` discovers — run `multiplace probe <app>` and it records the result |
 
 Backup and login-session commands work for **any** installed app that holds a session, including
 every app in the unsupported row.
@@ -225,8 +225,8 @@ hardware**.
 | Login-session save and restore | Complete |
 | Export / import of any app's local data | Complete |
 | Rust portable core and CLI | `new · launch · list · stop · where` complete — **verified by CI on Windows and Linux** |
-| Windows (`multip-lace.ps1`) | Profile commands only, **never executed on Windows** |
-| Linux (`multip-lace` bash) | Implemented from verified patterns, **never executed on Linux** |
+| Windows (`multiplace.ps1`) | Profile commands only, **never executed on Windows** |
+| Linux (`multiplace` bash) | Implemented from verified patterns, **never executed on Linux** |
 | Cross-platform CI | Green on Windows and Linux; skips the GUI test on macOS runners — see below |
 | Desktop app (Tauri) | macOS, Windows and Linux: clones, backup and restore, Trash. Claude session transfer is macOS only; copying Codex and Antigravity chats is tested on macOS |
 
@@ -252,12 +252,12 @@ That hang also produced a product fix: `launch()` no longer waits on `open` inde
 after 30 seconds and reports a stuck LaunchServices, which a user with a wedged window server would
 have wanted too.
 
-**Tested on a real Windows machine, not only CI.** A Windows 11 VM ran the shipped `multip-lace.exe`
+**Tested on a real Windows machine, not only CI.** A Windows 11 VM ran the shipped `multiplace.exe`
 and confirmed: the profile directory is written, the profile is reported as running, and a
 prefix-named sibling (`work` vs `work2`) is correctly reported as stopped. Two bugs came out of it
 that CI could not have found, both in `launch`:
 
-- the child inherited multip-lace's stdio, so the browser held its launcher's handles — over SSH that
+- the child inherited multiplace's stdio, so the browser held its launcher's handles — over SSH that
   hung the connection for ten minutes;
 - nulling the stdio was not enough, because on Windows a child stays attached to its parent's
   **console** and a shell waits on that console's process tree. `DETACHED_PROCESS` fixed it.
@@ -268,13 +268,13 @@ SSH has none — an SSH session runs in a separate window station — so stop ca
 `MainWindowHandle` read over SSH always reads 0 even when a window exists, which makes the condition
 unmeasurable remotely too. The CI job's stop assertion passes, but for the same reason it is not
 evidence about a normal desktop. Running `scripts/test-windows.ps1` from a real desktop session is
-what will settle it; until then, treat Windows `stop` as unverified. multip-lace never force-kills, so
+what will settle it; until then, treat Windows `stop` as unverified. multiplace never force-kills, so
 the failure mode is a message telling you to quit the app yourself — not lost data.
 
 Two further limits. What CI verifies is the **Rust** CLI — the bash tool with its 27 commands is
-macOS-only in practice and has no automated suite. And `multip-lace.ps1` is a separate implementation
+macOS-only in practice and has no automated suite. And `multiplace.ps1` is a separate implementation
 that **does not parse under PowerShell**: its first execution ever, on that same VM, failed at
-`multip-lace.ps1:186` with "The '<' operator is reserved for future use". It has never worked, and the
+`multiplace.ps1:186` with "The '<' operator is reserved for future use". It has never worked, and the
 README should not have implied otherwise.
 
 ---
@@ -286,36 +286,36 @@ version number.
 
 | File | What it is for |
 |---|---|
-| `MultiP-lace_X.Y.Z_aarch64.dmg` | macOS (Apple Silicon): the desktop app |
-| `MultiP-lace-MenuBar-X.Y.Z.dmg` | macOS: the menu bar app |
-| `MultiP-lace_X.Y.Z_x64-setup.exe` | Windows x64: installer |
-| `MultiP-lace.exe` | Windows x64: portable, no install (does not update itself) |
-| `MultiP-lace_X.Y.Z_amd64.AppImage` | Linux x86_64 |
-| `MultiP-lace_X.Y.Z_aarch64.AppImage` | Linux ARM64 |
-| `MultiP-lace_X.Y.Z_aarch64.app.tar.gz` | Automatic update for macOS. Not for manual download |
-| `MultiP-lace-MenuBar_X.Y.Z_aarch64.app.tar.gz` | Automatic update for the macOS menu bar app. Not for manual download |
+| `MultiPlace_X.Y.Z_aarch64.dmg` | macOS (Apple Silicon): the desktop app |
+| `MultiPlace-MenuBar-X.Y.Z.dmg` | macOS: the menu bar app |
+| `MultiPlace_X.Y.Z_x64-setup.exe` | Windows x64: installer |
+| `MultiPlace.exe` | Windows x64: portable, no install (does not update itself) |
+| `MultiPlace_X.Y.Z_amd64.AppImage` | Linux x86_64 |
+| `MultiPlace_X.Y.Z_aarch64.AppImage` | Linux ARM64 |
+| `MultiPlace_X.Y.Z_aarch64.app.tar.gz` | Automatic update for macOS. Not for manual download |
+| `MultiPlace-MenuBar_X.Y.Z_aarch64.app.tar.gz` | Automatic update for the macOS menu bar app. Not for manual download |
 | `latest.json` | Automatic update index for the desktop app, all systems. Not for manual download |
 | `latest-menubar.json` | Automatic update index for the menu bar app. Not for manual download |
 
 The last four files are there for the built-in updaters. A macOS app cannot update itself from a
 `.dmg`, so it downloads the `.app.tar.gz` instead; the two `.json` files tell every installed copy
-which version is newest and where to get it. To install MultiP-lace, use one of the first six files.
+which version is newest and where to get it. To install MultiPlace, use one of the first six files.
 
-**macOS.** Download the DMG from [Releases](../../releases), drag MultiP-lace to Applications, then
+**macOS.** Download the DMG from [Releases](../../releases), drag MultiPlace to Applications, then
 right-click → **Open** → **Open** on first launch (the build is ad-hoc signed, so Gatekeeper warns
 once). For the CLI:
 
 ```bash
-./multip-lace install-stub
+./multiplace install-stub
 ```
 
 That puts a small self-locating stub on your `PATH`. The stub records where the real script lives
 and re-finds it through the OS file index if the folder is ever moved, so moving or renaming the
 project directory does not break the command.
 
-**Windows.** Download `MultiP-lace_X.Y.Z_x64-setup.exe` from [Releases](../../releases) and run it —
-that is what puts MultiP-lace in the Start Menu, with an uninstaller in Add or Remove Programs. A
-portable `MultiP-lace.exe` is also published for people who would rather not install anything; a bare
+**Windows.** Download `MultiPlace_X.Y.Z_x64-setup.exe` from [Releases](../../releases) and run it —
+that is what puts MultiPlace in the Start Menu, with an uninstaller in Add or Remove Programs. A
+portable `MultiPlace.exe` is also published for people who would rather not install anything; a bare
 executable is registered nowhere by Windows, so it has an **＋ Start Menu** button in the UI that
 creates the shortcut on request.
 
@@ -323,13 +323,13 @@ Verified on a real Windows 11 machine: the Start Menu entry appears after instal
 placed among the profiles survived a silent uninstall — the uninstaller removes what it installed,
 not the directory tree it shares with the profile data.
 
-The command-line `multip-lace.exe` is a separate, smaller download for scripting. No build step and no
-installer — `multip-lace.ps1` runs on the PowerShell already in
+The command-line `multiplace.exe` is a separate, smaller download for scripting. No build step and no
+installer — `multiplace.ps1` runs on the PowerShell already in
 Windows. Read [`WINDOWS.md`](WINDOWS.md) first; it lists what is
 implemented and what has never been exercised.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\multip-lace.ps1 doctor
+powershell -ExecutionPolicy Bypass -File .\multiplace.ps1 doctor
 ```
 
 ---
@@ -346,7 +346,7 @@ cd rust && cargo build --release
 bash app/build.sh
 ```
 
-The first produces `multip-lace` (or `multip-lace.exe`); the second builds the macOS menu-bar app with
+The first produces `multiplace` (or `multiplace.exe`); the second builds the macOS menu-bar app with
 plain `swiftc` — no Xcode project — installs it to `~/Applications`, and lays out a DMG.
 
 ---
@@ -354,14 +354,14 @@ plain `swiftc` — no Xcode project — installs it to `~/Applications`, and lay
 ## Repository layout
 
 ```
-multip-lace                 the macOS/Linux CLI — 27 commands, one bash file
-multip-lace.ps1             the Windows CLI — profile commands only, unproven
-app/MultiP-lace.swift       the earlier menu bar app (AppKit), no longer shipped
+multiplace                 the macOS/Linux CLI — 27 commands, one bash file
+multiplace.ps1             the Windows CLI — profile commands only, unproven
+app/MultiPlace.swift       the earlier menu bar app (AppKit), no longer shipped
 app/build.sh             swiftc build + DMG layout, no Xcode required
 app/make-assets.swift    icon and DMG background, drawn with CoreGraphics
-rust/crates/multip-lace-core   paths, process matching, launching, profiles
-rust/crates/multip-lace-gui    the desktop app and the macOS menu bar app (Tauri)
-rust/crates/multip-lace-cli    the portable command-line front end
+rust/crates/multiplace-core   paths, process matching, launching, profiles
+rust/crates/multiplace-gui    the desktop app and the macOS menu bar app (Tauri)
+rust/crates/multiplace-cli    the portable command-line front end
 docs/                    research report, experiment results
 scripts/test-windows.ps1 one-command Windows verification run
 .github/workflows/ci.yml build + real-app integration tests on all three OSes
@@ -402,7 +402,7 @@ that turned out to do nothing, and the session files whose deletion left an app 
 
 **MIT** — see [`LICENSE`](LICENSE). Use it, fork it, ship it.
 
-MultiP-lace is an independent project. It is not affiliated with or endorsed by any of the
+MultiPlace is an independent project. It is not affiliated with or endorsed by any of the
 applications it launches, and their names are used only to describe compatibility. It contains no
 code taken from them, modifies none of them, and circumvents no protection in any of them: it
 passes a documented Chromium command-line flag to a binary it leaves untouched.

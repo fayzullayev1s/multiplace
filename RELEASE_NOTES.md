@@ -2,8 +2,8 @@ First public release. Run several independent profiles of the same desktop app �
 
 Two different programs ship here, and it matters which you download:
 
-- **`MultiP-lace-0.3.0.dmg`** — the macOS app and the full 27-command CLI. This is the one to get on a Mac.
-- **`multip-lace-*`** — the portable Rust CLI, which currently has only `new · launch · list · stop · where`. It is the Windows and Linux story; it is **not** the full tool yet.
+- **`MultiPlace-0.3.0.dmg`** — the macOS app and the full 27-command CLI. This is the one to get on a Mac.
+- **`multiplace-*`** — the portable Rust CLI, which currently has only `new · launch · list · stop · where`. It is the Windows and Linux story; it is **not** the full tool yet.
 
 The DMG is ad-hoc signed, so macOS warns on first open: right-click → **Open** → **Open**. Notarisation needs a paid Apple Developer ID ([#1](../../issues)).
 
@@ -43,7 +43,7 @@ The DMG is ad-hoc signed, so macOS warns on first open: right-click → **Open**
 
 ### Portable CLI (Windows and Linux)
 
-- feat(cli): a Rust `multip-lace-core` + `multip-lace-cli` — one codebase for macOS, Windows and Linux
+- feat(cli): a Rust `multiplace-core` + `multiplace-cli` — one codebase for macOS, Windows and Linux
 - feat(cli): Windows uses **LocalAppData**, not Roaming. Profiles run to gigabytes and Roaming is synced by enterprise roaming-profile policy
 - feat(cli): graceful stop repeats the quit request rather than signalling once — an Electron app still starting up drops the first signal silently
 - fix(windows): app lookup now finds Chromium browsers. Chrome lives at `Google\Chrome\Application\chrome.exe`, which the `<Name>\<Name>.exe` pattern never matched
@@ -51,11 +51,11 @@ The DMG is ad-hoc signed, so macOS warns on first open: right-click → **Open**
 
 ### Security and safety
 
-- security: MultiP-lace never reads, writes, exports or decrypts anything in the macOS Keychain or Windows Credential Manager. Logins therefore do not travel to another machine, and the tool says so instead of pretending
+- security: MultiPlace never reads, writes, exports or decrypts anything in the macOS Keychain or Windows Credential Manager. Logins therefore do not travel to another machine, and the tool says so instead of pretending
 - security: cookie **values** are never read. `session-check` shows host names only
 - security: session and backup archives can contain a live login. The tool warns that they should be treated like a password
 - security: nothing here modifies, re-signs or patches an application, and nothing circumvents licensing, account limits, authentication or integrity checks — a documented Chromium flag is passed to an unmodified binary
-- feat: type-to-confirm deletes, a staged Trash instead of `rm`, and a containment guard that refuses any path outside MultiP-lace's own root
+- feat: type-to-confirm deletes, a staged Trash instead of `rm`, and a containment guard that refuses any path outside MultiPlace's own root
 
 ### Verified
 
@@ -65,7 +65,7 @@ The DMG is ad-hoc signed, so macOS warns on first open: right-click → **Open**
 
 ### Known limitations
 
-- `multip-lace.ps1`, the PowerShell port of the full tool, has **never been executed on Windows**. Run `scripts/test-windows.ps1` if you are willing to be the first
+- `multiplace.ps1`, the PowerShell port of the full tool, has **never been executed on Windows**. Run `scripts/test-windows.ps1` if you are willing to be the first
 - The bash CLI's Linux support is implemented from verified patterns but has never been run on Linux
 - Profiles are convenience isolation, **not a security boundary** — same user, same Keychain, same permission grants
 - ChatGPT isolates its data but shares its account across profiles; do not sign out inside a profile

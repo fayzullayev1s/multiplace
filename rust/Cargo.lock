@@ -2364,15 +2364,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "multip-lace-cli"
-version = "0.4.0"
+name = "multiplace-cli"
+version = "0.4.1"
 dependencies = [
- "multip-lace-core",
+ "multiplace-core",
 ]
 
 [[package]]
-name = "multip-lace-core"
-version = "0.4.0"
+name = "multiplace-core"
+version = "0.4.1"
 dependencies = [
  "directories",
  "rusqlite",
@@ -2384,10 +2384,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "multip-lace-gui"
-version = "0.4.0"
+name = "multiplace-gui"
+version = "0.4.1"
 dependencies = [
- "multip-lace-core",
+ "multiplace-core",
  "objc2",
  "objc2-foundation",
  "serde",

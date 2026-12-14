@@ -1,0 +1,19 @@
+{
+  "productName": "MultiPlace Menu Bar",
+  "identifier": "com.multiplace.menubar",
+  "app": {
+    "windows": []
+  },
+  "bundle": {
+    "macOS": {
+      "infoPlist": "Info.menubar.plist"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/fayzullayev1s/multiplace/releases/latest/download/latest-menubar.json"
+      ]
+    }
+  }
+}

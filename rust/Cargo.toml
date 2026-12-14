@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/multip-lace-core", "crates/multip-lace-cli", "crates/multip-lace-gui"]
+members = ["crates/multiplace-core", "crates/multiplace-cli", "crates/multiplace-gui"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 rust-version = "1.77"
 license = "MIT"
