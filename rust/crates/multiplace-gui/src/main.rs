@@ -406,6 +406,8 @@ struct AccountDto {
     /// The running Claude of this install wrote here since it started: the signed-in folder.
     live: bool,
     titles: String,
+    /// The account Claude is signed into there: the only one it shows, and where copies go.
+    current: bool,
 }
 
 /// The account folders a profile keeps sessions in. Claude shows only the signed-in one, so after
@@ -423,6 +425,7 @@ fn claude_accounts(profile: String) -> Result<Vec<AccountDto>, String> {
                 last: f[2].to_string(),
                 live: f[3] == "1",
                 titles: f[4].to_string(),
+                current: f.get(5) == Some(&"1"),
             })
         })
         .collect())

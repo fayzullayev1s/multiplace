@@ -2365,14 +2365,14 @@ dependencies = [
 
 [[package]]
 name = "multiplace-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "multiplace-core",
 ]
 
 [[package]]
 name = "multiplace-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "directories",
  "rusqlite",
@@ -2385,7 +2385,7 @@ dependencies = [
 
 [[package]]
 name = "multiplace-gui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "multiplace-core",
  "objc2",

@@ -1084,11 +1084,9 @@ function fillTargets() {
   const keepFrom = from.value, keepTo = to.value;
   from.innerHTML = opts; to.innerHTML = opts;
   from.value = targets.includes(keepFrom) ? keepFrom : "main";
-  // Same install is a valid destination now — between its account folders — so it is no longer
-  // steered away from.
-  // Only Claude has account folders, so any other app needs two different places.
+  // Copies go into the account each side is signed into, so one place onto itself copies nothing.
   to.value = targets.includes(keepTo) ? keepTo : from.value;
-  if (!isClaude() && to.value === from.value) to.value = targets.find(n => n !== from.value) || "main";
+  if (to.value === from.value) to.value = targets.find(n => n !== from.value) || "main";
 }
 
 // 1 session / 2 sessions; Russian also needs 2–4 сессии vs 5+ сессий
@@ -1182,6 +1180,13 @@ async function loadFromAccounts() {
   let accts = [];
   try { accts = await invoke("claude_accounts", { profile: $("sFrom").value }); } catch (_) { accts = []; }
   if (mine !== fromSeq) return;
+  // Claude shows only the signed-in account, so that is the only one offered. Folders of accounts
+  // signed out of long ago stay on disk; listing them made people guess between hex ids.
+  const cur = accts.find(a => a.current);
+  if (cur) {
+    sel.innerHTML = acctOption(cur); sel.value = cur.id; sel.hidden = true;
+    markNeed(); return renderSess();
+  }
   const holding = accts.filter(a => a.sessions);
   sel.innerHTML = `<option value="">${esc(t("allAccounts"))}</option>` + holding.map(acctOption).join("");
   sel.value = holding.some(a => a.id === keep) ? keep : "";
@@ -1196,6 +1201,8 @@ async function loadToAccounts() {
   let accts = [];
   try { accts = await invoke("claude_accounts", { profile: $("sTo").value }); } catch (_) { accts = []; }
   if (mine !== toSeq) return;
+  const cur = accts.find(a => a.current);
+  if (cur) accts = [cur];
   toAccts = accts;
   if (accts.length <= 1) {
     sel.innerHTML = accts.map(acctOption).join("");
@@ -1215,7 +1222,7 @@ async function loadToAccounts() {
 
 function openChats(app, from) {
   closeMenus();
-  sessStatus("");
+  sessStatus(""); hideToast(); xferButton("");
   chatApp = app;
   for (const id of ["sImport", "sExport"]) $(id).hidden = !isClaude();
   fillTargets();
@@ -1232,7 +1239,7 @@ function openChats(app, from) {
 let lastFrom = "main", lastTo = "main";
 function keepApart(changed) {
   const from = $("sFrom"), to = $("sTo");
-  if (!isClaude() && from.value === to.value) (changed === from ? to : from).value = changed === from ? lastFrom : lastTo;
+  if (from.value === to.value) (changed === from ? to : from).value = changed === from ? lastFrom : lastTo;
   lastFrom = from.value; lastTo = to.value;
 }
 $("sFrom").onchange = () => { sessStatus(""); keepApart($("sFrom")); loadSessions(); loadFromAccounts(); };
@@ -1250,18 +1257,62 @@ $("sAll").onclick = () => {
   updateCount();
 };
 
+// The Transfer button tells what happened itself: Copying… → Copied, then back. What to do next
+// comes as a short card from below, not as a paragraph under the list.
+let btnTimer = 0, toastTimer = 0;
+function xferButton(state) {
+  const b = $("sTransfer");
+  clearTimeout(btnTimer);
+  b.classList.remove("busy", "done");
+  b.disabled = state === "busy";
+  if (state === "busy") { b.classList.add("busy"); b.textContent = t("copyingBtn"); }
+  else if (state === "done") {
+    b.classList.add("done"); b.textContent = t("copiedBtn");
+    btnTimer = setTimeout(() => xferButton(""), 2400);
+  } else b.textContent = t("transfer");
+}
+function toast(msg, action) {
+  const box = $("sToast");
+  clearTimeout(toastTimer);
+  box.querySelector("span").textContent = msg;
+  const b = box.querySelector("button");
+  b.hidden = !action;
+  if (action) { b.textContent = action.label; b.onclick = () => { hideToast(); action.run(); }; }
+  box.hidden = false;
+  requestAnimationFrame(() => box.classList.add("on"));
+  toastTimer = setTimeout(hideToast, 7000);
+}
+function hideToast() {
+  const box = $("sToast");
+  clearTimeout(toastTimer);
+  box.classList.remove("on");
+  setTimeout(() => { if (!box.classList.contains("on")) box.hidden = true; }, 260);
+}
+// "Restart" only where it means something: a clone of this app that is running now.
+function restartAction(to) {
+  const p = rows.find(r => keyOf(r.app) === keyOf(chatApp) && r.name === to);
+  if (!p || !p.running) return null;
+  return { label: t("restartBtn"), run: async () => {
+    try {
+      if (await invoke("stop_profile", { app: p.app, name: p.name })) await invoke("launch_profile", { app: p.app, name: p.name });
+      else toast(`${p.name} ${t("notExit")}`);
+    } catch (e) { sessStatus(String(e), "bad"); }
+    setTimeout(() => refresh(), 2500);
+  } };
+}
+
 // Nothing is replaced and the originals stay, so this asks nothing first.
 async function moveChats(from, to, ids) {
   if (from === to) return sessStatus(chatText("needClone"), "bad");
-  const go = $("sTransfer"), app = chatApp;
-  go.disabled = true;
-  sessStatus(t("transferring"));
+  const app = chatApp;
+  xferButton("busy");
   try {
     const r = await invoke("copy_chats", { app, from, to, ids });
-    if (!r) return sessStatus(chatText("closeFirst", to), "bad");
-    sessStatus([r.copied && t("chatsCopied").replace("__N__", r.copied), r.skipped && t("chatsSkipped").replace("__N__", r.skipped),
-      r.untitled && t("chatsUntitled"), r.copied && chatText("openDest", to)].filter(Boolean).join(" "), "good");
-  } catch (e) { sessStatus(String(e), "bad"); } finally { go.disabled = false; }
+    if (!r) { xferButton(""); return sessStatus(chatText("closeFirst", to), "bad"); }
+    xferButton(r.copied ? "done" : "");
+    toast([r.copied && t("chatsCopied").replace("__N__", r.copied), r.skipped && t("chatsSkipped").replace("__N__", r.skipped),
+      r.copied && chatText("openDest", to)].filter(Boolean).join(" "));
+  } catch (e) { xferButton(""); sessStatus(String(e), "bad"); }
 }
 
 $("sTransfer").onclick = async () => {
@@ -1273,19 +1324,22 @@ $("sTransfer").onclick = async () => {
   if (from === to && picks.every(ix => (sess.find(s => String(s.index) === ix) || {}).account === toAcct)) {
     return sessStatus(t("alreadyThere"), "bad");
   }
-  // Writing into another account is not undoable from here, so it is confirmed first.
-  const target = toAccts.find(a => a.id === toAcct);
-  const question = target && (from === to || toAccts.length > 1)
-    ? t("confirmTransferAcct").replace("__N__", picks.length).replace("__T__", to).replace("__A__", acctLabel(target))
-    : t("confirmTransfer").replace("__N__", picks.length).replace("__T__", to);
-  const ok = await dialog().confirm(question, { title: chatsTitle(), kind: "warning" });
-  if (!ok) return;
-  sessStatus(t("transferring"));
+  // Only a hand-picked account folder (when the signed-in one could not be read) is confirmed first:
+  // the signed-in account is where the person already expects the copies, and nothing is replaced.
+  if (toAccts.length > 1) {
+    const target = toAccts.find(a => a.id === toAcct);
+    const ok = await dialog().confirm(t("confirmTransferAcct").replace("__N__", picks.length).replace("__T__", to).replace("__A__", acctLabel(target)),
+      { title: chatsTitle(), kind: "warning" });
+    if (!ok) return;
+  }
+  sessStatus("");
+  xferButton("busy");
   try {
-    const msg = await invoke("transfer_sessions", { from, to, picks: picks.join(","), toAccount: toAcct || null });
-    sessStatus(`${msg.trim()}\n${t("restartDest")}`.replace(/\n+/g, " — "), "good");
-    loadSessions(); loadFromAccounts(); loadToAccounts();   // counts changed
-  } catch (e) { sessStatus(String(e), "bad"); }
+    await invoke("transfer_sessions", { from, to, picks: picks.join(","), toAccount: toAcct || null });
+    xferButton("done");
+    toast(t("copiedRestart").replace("__N__", picks.length).replace("__T__", placeName(to)), restartAction(to));
+    checked.clear(); renderSess(); loadToAccounts();
+  } catch (e) { xferButton(""); sessStatus(String(e), "bad"); }
 };
 
 $("sExport").onclick = async () => {
@@ -1317,8 +1371,9 @@ $("sImport").onclick = async () => {
       { title: chatsTitle(), kind: "warning" });
     if (!ok) return;
     sessStatus(t("importing"));
-    const msg = await invoke("import_sessions", { profile: to, file });
-    sessStatus(`${msg.trim()} — ${t("restartDest")}`, "good");
+    await invoke("import_sessions", { profile: to, file });
+    sessStatus("");
+    toast(t("importedRestart").replace("__T__", placeName(to)), restartAction(to));
   } catch (e) { sessStatus(String(e), "bad"); }
 };
 

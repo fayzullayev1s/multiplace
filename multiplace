@@ -7,7 +7,7 @@
 # No binaries are modified. No env overrides needed. Keychain is never touched.
 set -euo pipefail
 
-VERSION="0.4.0"
+VERSION="0.4.1"
 
 # ================================================================ platform layer
 case "$(uname -s)" in
@@ -1596,14 +1596,37 @@ claude_instance_start() { # $1=profile name or "main" → epoch seconds of its r
   py -c 'import sys,time; print(int(time.mktime(time.strptime(sys.argv[1].strip(), "%a %b %d %H:%M:%S %Y"))))' "$(ps -o lstart= -p "$pid")" 2>/dev/null || true
 }
 
-list_claude_accounts() { # $1=userData $2=running instance start epoch or "" → TSV: id sessions last live titles
-  py - "$1" "${2:-}" <<'PY'
+# The signed-in account CAN be read, running or not: Claude keeps a few small per-account folders of
+# its own beside the sessions — plugin-list/<account>/<org>, scheduled-task-grants/<account>/<org>,
+# local-agent-mode-sessions/skills-plugin/<org>/<account> — and refreshes the signed-in one's on
+# every start. MultiPlace never writes there, so the newest of them is the account the app opens.
+# Checked 2026-12-16 on two installs against Claude's log line "accountId=A, orgId=B".
+claude_current_account() { # $1=userData → <account>/<org>, or empty when Claude never ran there
+  py - "$1" <<'PY'
+import glob, os, sys
+u, best = sys.argv[1], (0, "")
+for base, flip in (("plugin-list", False), ("scheduled-task-grants", False), ("local-agent-mode-sessions/skills-plugin", True)):
+    for d in glob.glob(os.path.join(u, base, "*", "*")):
+        if not os.path.isdir(d): continue
+        a, b = os.path.relpath(d, os.path.join(u, base)).split(os.sep)
+        if flip: a, b = b, a
+        if len(a) != 36 or len(b) != 36: continue
+        best = max(best, (os.path.getmtime(d), f"{a}/{b}"))
+print(best[1])
+PY
+}
+
+list_claude_accounts() { # $1=userData $2=running instance start epoch or "" → TSV: id sessions last live titles current
+  py - "$1" "${2:-}" "$(claude_current_account "$1")" <<'PY'
 import glob, json, os, sys, datetime
 root = os.path.join(sys.argv[1], "claude-code-sessions")
 start = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else None
+current = sys.argv[3] if len(sys.argv) > 3 else ""
 rows = []
-for d in glob.glob(os.path.join(root, "*", "*")):
-    if not os.path.isdir(d): continue
+dirs = [d for d in glob.glob(os.path.join(root, "*", "*")) if os.path.isdir(d)]
+# the signed-in account is listed even before its first session: it is where copies must go
+if current and not os.path.isdir(os.path.join(root, current)): dirs.append(os.path.join(root, current))
+for d in dirs:
     ident = os.path.relpath(d, root)
     files = glob.glob(os.path.join(d, "local_*.json"))
     last, titles, live = 0, [], False
@@ -1616,10 +1639,10 @@ for d in glob.glob(os.path.join(root, "*", "*")):
         if start is not None and os.path.getmtime(f) >= start: live = True
     titles.sort(reverse=True)
     date = datetime.datetime.fromtimestamp(last/1000).strftime("%Y-%m-%d %H:%M") if last else "-"
-    rows.append((len(files), last, ident, date, int(live), " | ".join(t for _, t in titles[:3])))
-rows.sort(key=lambda r: (-r[4], -r[0], -r[1]))
-for n, _, ident, date, live, titles in rows:
-    print(f"{ident}\t{n}\t{date}\t{live}\t{titles}")
+    rows.append((len(files), last, ident, date, int(live), " | ".join(t for _, t in titles[:3]).replace("\t", " ") or "-", int(ident == current)))
+rows.sort(key=lambda r: (-r[6], -r[4], -r[0], -r[1]))
+for n, _, ident, date, live, titles, cur in rows:
+    print(f"{ident}\t{n}\t{date}\t{live}\t{titles}\t{cur}")
 PY
 }
 
@@ -1631,15 +1654,22 @@ dst_account_dir() { # $1=dst userData $2=explicit account id or "" $3=instance s
   local root="$1/claude-code-sessions" want="${2:-}"
   if [ -n "$want" ]; then
     [[ "$want" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9-]+$ ]] || die "bad account id: $want (expected <id>/<id>)"
-    [ -d "$root/$want" ] || die "no such account folder in the destination: $want"
+    local cur; cur="$(claude_current_account "$1")"
+    if [ ! -d "$root/$want" ]; then
+      [ "$want" = "$cur" ] || die "no such account folder in the destination: $want"
+      mkdir -p "$root/$want" || die "cannot create $root/$want"
+    fi
     printf '%s' "$root/$want"; return
   fi
+  # No choice given: the signed-in account, the only one the app shows.
+  local cur; cur="$(claude_current_account "$1")"
+  if [ -n "$cur" ]; then mkdir -p "$root/$cur" || die "cannot create $root/$cur"; printf '%s' "$root/$cur"; return; fi
   [ -d "$root" ] || return 0
   local dirs; dirs="$(find "$root" -mindepth 2 -maxdepth 2 -type d 2>/dev/null)"
   local n; n="$(printf '%s' "$dirs" | grep -c . || true)"
   [ "$n" -le 1 ] && { printf '%s' "$dirs"; return; }
   warn "the destination holds $n account folders — Claude shows only the signed-in one:"
-  list_claude_accounts "$1" "${3:-}" | while IFS=$'\t' read -r id cnt date live titles; do
+  list_claude_accounts "$1" "${3:-}" | while IFS=$'\t' read -r id cnt date live titles cur; do
     printf '   %s  %3s session(s)  last %s%s\n' "$id" "$cnt" "$date" "$([ "$live" = 1 ] && printf '  · OPEN IN CLAUDE NOW')" >&2
   done
   die "choose one with  --to-account <id>/<id>"
@@ -1662,9 +1692,9 @@ cmd_accounts() {
   if [ "${3:-}" = "--raw" ]; then list_claude_accounts "$root" "$start"; return; fi   # TSV for the GUI
   info "Claude account folders in '$name' (<account>/<organisation>) — the app shows only the signed-in one:"
   [ -n "$start" ] || warn "Claude is not running for '$name', so the signed-in folder cannot be detected — open it and re-run"
-  list_claude_accounts "$root" "$start" | while IFS=$'\t' read -r id cnt date live titles; do
-    printf '  %s  %3s session(s)  last %s%s\n      %s\n' "$id" "$cnt" "$date" \
-      "$([ "$live" = 1 ] && printf '  · OPEN IN CLAUDE NOW')" "$titles"
+  list_claude_accounts "$root" "$start" | while IFS=$'\t' read -r id cnt date live titles cur; do
+    printf '  %s  %3s session(s)  last %s%s%s\n      %s\n' "$id" "$cnt" "$date" \
+      "$([ "$cur" = 1 ] && printf '  · SIGNED IN')" "$([ "$live" = 1 ] && printf '  · OPEN IN CLAUDE NOW')" "$titles"
   done
 }
 
