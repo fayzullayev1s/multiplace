@@ -17,24 +17,29 @@ let page = "home", trail = [], editing = null;   // editing = { id, kind: "renam
 let lang = "en";
 const t = k => (T[lang] && T[lang][k]) || T.en[k] || k;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+// Arabic runs right to left: the page mirrors (app.css), and what moves sideways moves the other way.
+const RTL = () => lang === "ar";
+// Numbers with a unit, dates and versions keep their own order inside Arabic text.
+const ltr = s => RTL() ? `\u2066${s}\u2069` : s;
 const isMac = /Mac/.test(navigator.platform);
 function pref(k, v) {
   try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (_) {}
   return null;
 }
 function applyLang() {
-  document.documentElement.lang = lang;
+  document.documentElement.lang = lang === "zh" ? "zh-Hans" : lang;
+  document.documentElement.dir = RTL() ? "rtl" : "ltr";
   document.querySelectorAll("[data-i18n]").forEach(e => { e.textContent = t(e.dataset.i18n); });
   document.querySelectorAll("[data-tip]").forEach(e => e.setAttribute("aria-label", t(e.dataset.tip)));
   $("qKey").textContent = isMac ? "⌘K" : "Ctrl K";
-  $("q").placeholder = t(page === "tools" ? "findApp" : "search");
+  $("q").placeholder = t(LISTS.includes(page) ? "findApp" : "search");
   $("app").placeholder = t("otherApp");
   labelPicks();
   if (typeof relabelUpdate === "function") relabelUpdate();
   render();
   if (page === "tools") filterApps();
   if (page === "trash") loadTrash();
-  if (page === "sessions") renderSess();
+  if (page === "transfer") { sessHead(); renderSess(); }
   if (page === "new-page") openNew();
 }
 function applyTheme(v) {
@@ -96,15 +101,15 @@ const I = {
   grid:'<rect x="4.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.5"/>',
 };
 const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
-// 1 клон / 2 клона / 5 клонов; English and Uzbek only tell one from many
-function cloneCount(n) {
-  let k = n === 1 ? "clone1" : "clone5";
-  if (lang === "ru") {
-    const a = n % 10, b = n % 100;
-    k = a === 1 && b !== 11 ? "clone1" : a >= 2 && a <= 4 && (b < 12 || b > 14) ? "clone2" : "clone5";
-  }
-  return `${n} ${t(k)}`;
+// "5 clones". Russian: 1 клон / 2 клона / 5 клонов, 21 клон. Arabic: one and two are words of their
+// own, 3–10 take the plural, 11 and more the singular. French says 0 in the singular.
+function count(n, one, two, five, many) {
+  const a = n % 10, b = n % 100;
+  if (lang === "ar") return n === 1 ? t(one) : n === 2 ? t(two) : `${n} ${t(b >= 3 && b <= 10 ? five : many)}`;
+  if (lang === "ru") return `${n} ${t(a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? two : five)}`;
+  return `${n} ${t(n === 1 || (n === 0 && lang === "fr") ? one : five)}`;
 }
+const cloneCount = n => count(n, "clone1", "clone2", "clone5", "cloneMany");
 
 /* ---------------------------------------------------------------- tooltips */
 // One instant tooltip for icon-only buttons; the native title waits a second and cannot be styled.
@@ -114,11 +119,11 @@ document.addEventListener("pointerover", e => {
   if (!b) return hideTip();
   tip.textContent = t(b.dataset.tip);
   const r = b.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
-  // Beside the rail when it stands on the left; in the panel the rail lies on top, so below it.
-  const side = b.classList.contains("rb") && !TRAY, up = !side && r.bottom + h + 12 > innerHeight;
-  const x = side ? r.right + 8 : Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
-  const y = side ? r.top + r.height / 2 - h / 2 : up ? r.top - h - 6 : r.bottom + 6;
-  tip.dataset.from = side ? "left" : up ? "below" : "above";
+  // Beside the rail when it stands at the side; in the panel the rail lies on top, so below it.
+  const rail = b.classList.contains("rb") && !TRAY, up = !rail && r.bottom + h + 12 > innerHeight;
+  const x = rail ? (RTL() ? r.left - w - 8 : r.right + 8) : Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+  const y = rail ? r.top + r.height / 2 - h / 2 : up ? r.top - h - 6 : r.bottom + 6;
+  tip.dataset.from = rail ? "left" : up ? "below" : "above";
   tip.style.left = `${x}px`; tip.style.top = `${y}px`;
   tip.classList.add("on");
 });
@@ -129,6 +134,7 @@ document.addEventListener("pointerdown", hideTip);
    What leaves fades quickly, what arrives settles in. Nothing here runs when the system asks for
    less motion. */
 const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+const side = () => RTL() ? -1 : 1;   // which way "forward" is
 const EASE = "cubic-bezier(.2,.8,.2,1)";
 // A window covered by others is not painted and its animations stand still, at their first, invisible
 // frame. So none is started there, and one caught half-way is brought to its end by a timer.
@@ -142,7 +148,7 @@ function move(el, frames, ms, opt = {}) {
 function enter(box, dx = 0, dy = 8) {
   const top = box.getBoundingClientRect(), list = [...box.querySelectorAll(".sec,.tile,.group,.arow,.pickTile,.empty")];
   list.filter(el => el.getBoundingClientRect().top < Math.max(top.bottom, innerHeight)).slice(0, 18).forEach((el, i) =>
-    move(el, [{ opacity: 0, transform: `translate(${dx * 26}px,${dy}px)` }, { opacity: 1, transform: "none" }], 320, { delay: i * 20, fill: "backwards" }));
+    move(el, [{ opacity: 0, transform: `translate(${dx * side() * 26}px,${dy}px)` }, { opacity: 1, transform: "none" }], 320, { delay: i * 20, fill: "backwards" }));
 }
 // Redraws `box` while a picture of what it showed slides away.
 function swap(box, draw, dx = 0) {
@@ -153,7 +159,7 @@ function swap(box, draw, dx = 0) {
   Object.assign(g.style, { left: `${box.offsetLeft}px`, top: `${box.offsetTop}px`, width: `${box.offsetWidth}px`, height: `${box.offsetHeight}px` });
   box.parentNode.append(g); g.scrollTop = box.scrollTop;
   draw();
-  move(g, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: dx ? `translateX(${-dx * 26}px)` : "scale(.98)" }], 150, { easing: "ease-in", fill: "forwards" });
+  move(g, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: dx ? `translateX(${-dx * side() * 26}px)` : "scale(.98)" }], 150, { easing: "ease-in", fill: "forwards" });
   setTimeout(() => g.remove(), 150);
   enter(box, dx, dx ? 0 : 8);
 }
@@ -189,11 +195,12 @@ function placeMenu(m, btn, at = null) {
   m.classList.add("open");
   const b = at ? { left: at.x, right: at.x, top: at.y, bottom: at.y - 4 } : btn.getBoundingClientRect();
   const w = m.offsetWidth, h = m.offsetHeight;
-  const left = Math.max(8, Math.min(at ? b.left : b.right - w, innerWidth - w - 8));
+  const fromLeft = !!at !== RTL();   // at the pointer it opens forward, under a button it lines up with the button's far edge
+  const left = Math.max(8, Math.min(fromLeft ? b.left : b.right - w, innerWidth - w - 8));
   const below = b.bottom + 6, up = below + h > innerHeight - 8;
   m.style.left = `${left}px`;
   m.style.top = `${up ? Math.max(8, b.top - h - 6) : below}px`;
-  m.style.transformOrigin = `${up ? "bottom" : "top"} ${at ? "left" : "right"}`;
+  m.style.transformOrigin = `${up ? "bottom" : "top"} ${fromLeft ? "left" : "right"}`;
 }
 // items: { label, icon, dot, danger, run } or "-" for a line
 function openMenu(items, btn, key, at = null) {
@@ -353,6 +360,7 @@ function render() {
   box.scrollTop = keep;
   loadIcons(shown);
   renderDetail();
+  if (page === "sessions") renderSessApps();
   measureProfiles();
 }
 
@@ -368,6 +376,7 @@ $("stage").onclick = e => {
   if (d.more) { e.stopPropagation(); return openMenu(appMenu(appBy(d.more)), b, `a:${d.more}`); }
   if (d.pmore) { e.stopPropagation(); return openMenu(profileMenu(profBy(d.pmore)), b, `p:${d.pmore}`); }
   if (d.act) return act(d.act, profBy(d.id));
+  if (d.chat) return openChats(appBy(d.chat).name);
   if (d.ed === "no") return stopEdit();
   if (d.ed === "ok") return finishEdit();
 };
@@ -383,34 +392,39 @@ $("viewSeg").onclick = e => {
   const b = e.target.closest("button"); if (!b) return;
   if (view === b.dataset.v) return;
   view = b.dataset.v; pref("view", view); mark("viewSeg", view);
-  if (page !== "home") place("home");
-  swap($("list"), render);
+  if (page !== "home" && page !== "sessions") place("home");
+  swap($(page === "sessions" ? "sApps" : "list"), render);
 };
-// One search box: it filters the backup list on that page, and the apps everywhere else.
+// One search box: it filters the list of the page it stands on, and the apps everywhere else.
 $("q").oninput = e => {
   if (page === "tools") return filterApps();
+  if (page === "sessions") return renderSessApps();
   query = e.target.value;
   if (page !== "home") { place("home"); $("q").focus(); }
   render();
 };
 $("q").onkeydown = e => {
-  if (e.key === "Escape") { e.stopPropagation(); e.target.value = ""; if (page === "tools") filterApps(); else { query = ""; render(); } e.target.blur(); }
+  if (e.key === "Escape") { e.stopPropagation(); e.target.value = ""; if (page === "tools") filterApps(); else { if (page !== "sessions") query = ""; render(); } e.target.blur(); }
   if (e.key === "Enter" && page === "home") { const a = catalogue().filter(matches).filter(FILTERS[filter]); if (a.length) openApp(a[0].key); }
+  if (e.key === "Enter" && page === "sessions") $("sApps").querySelector("[data-chat]")?.click();
 };
 document.addEventListener("keydown", e => {
   if ((isMac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("q").focus(); $("q").select(); }
   if (e.key !== "Escape") return;
   if (menuFor || bkRow !== null) closeMenus();
+  else if ($("bdAsk").classList.contains("open")) answer(false);
   else if ($("bdSettings").classList.contains("open")) closeSettings();
   else if (editing) stopEdit();
   else if (page !== "home") back();
 });
 
 /* ---------------------------------------------------------------- pages
-   Everything but Settings is a page of this window. `trail` remembers the way here, so Back always
+   Everything but Settings and the erase question is a page of this window. `trail` remembers the way here, so Back always
    returns to the page you came from; the rail starts a new trail. */
-const PAGES = ["home", "detail", "new-page", "tools", "trash", "sessions"];
-const PLACE = { tools: "advBtn", sessions: "advBtn", trash: "trashBtn" };
+const PAGES = ["home", "detail", "new-page", "tools", "trash", "sessions", "transfer"];
+const PLACE = { sessions: "chatsBtn", transfer: "chatsBtn", tools: "advBtn", trash: "trashBtn" };
+const LISTS = ["tools", "sessions"];   // pages whose list the search box filters
+const RAIL = ["homeBtn", "chatsBtn", "advBtn", "trashBtn"];   // in the order they stand
 // how: "in" = deeper, "out" = back, { x, y } = grown from (or shrunk to) that point of the page,
 // a number = along the rail, which stands in the window and lies in the panel.
 const still = {};   // page -> timer that hides it once it has left
@@ -420,7 +434,7 @@ function travel(from, to, how) {
   if (calm.matches) { from.hidden = true; return; }
   from.inert = true;
   still[from.id] = setTimeout(() => { if (page !== from.id) from.hidden = true; from.inert = false; from.getAnimations().forEach(a => a.cancel()); }, 170);
-  const back = how === "out", grow = typeof how === "object" || (back && from.id === "detail" && from.dataset.at);
+  const back = how === "out", grow = typeof how === "object" || (back && from.dataset.at);
   if (grow) {
     const at = back ? from.dataset.at : `${how.x}px ${how.y}px`;
     (back ? from : to).style.transformOrigin = at;
@@ -430,7 +444,7 @@ function travel(from, to, how) {
     return;
   }
   const d = typeof how === "number" ? how : back ? -1 : 1;
-  const by = n => typeof how === "number" && !TRAY ? `translateY(${n}px)` : `translateX(${n}px)`;
+  const by = n => typeof how === "number" && !TRAY ? `translateY(${n}px)` : `translateX(${n * side()}px)`;
   move(from, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: by(-d * 22) }], 150, { easing: "ease-in", fill: "forwards" });
   move(to, [{ opacity: 0, transform: by(d * 30) }, { opacity: 1, transform: "none" }], 320);
 }
@@ -441,25 +455,27 @@ function show(p, key = null, how = "in") {
   document.body.dataset.page = p;
   for (const id of PAGES) if (id !== p && id !== old) $(id).hidden = true;
   if (old === p) { $(p).hidden = false; $(p).inert = false; } else travel($(old), $(p), how);
-  for (const id of ["homeBtn", "advBtn", "trashBtn"]) {
+  for (const id of RAIL) {
     const on = id === (PLACE[p] || "homeBtn");
     $(id).classList.toggle("on", on);
     on ? $(id).setAttribute("aria-current", "page") : $(id).removeAttribute("aria-current");
   }
-  $("q").value = p === "tools" ? "" : query;
-  $("q").placeholder = t(p === "tools" ? "findApp" : "search");
+  $("q").value = LISTS.includes(p) ? "" : query;
+  $("q").placeholder = t(LISTS.includes(p) ? "findApp" : "search");
   glideAll();
 }
 function go(p, key = null, how = "in") { trail.push([page, opened]); show(p, key, how); }
 function back() {
   const [p, k] = trail.pop() || ["home", null], was = opened;
   if (p === "detail" && !appBy(k)) return back();
+  const left = page;
   show(p, k, "out");
   if (p === "detail") openDetail();
+  else if (p === "sessions") { render(); if (left === "transfer") $("sApps").querySelector(`.open[data-chat="${CSS.escape(keyOf(chatApp))}"],.who[data-chat="${CSS.escape(keyOf(chatApp))}"]`)?.focus({ preventScroll: true }); }
   else { render(); if (was) document.querySelector(`#list [data-open="${CSS.escape(was)}"]`)?.focus({ preventScroll: true }); }
 }
 function place(p) {
-  const at = x => ["homeBtn", "advBtn", "trashBtn"].indexOf(PLACE[x] || "homeBtn");
+  const at = x => RAIL.indexOf(PLACE[x] || "homeBtn");
   trail = p === "home" ? [] : [["home", null]];
   show(p, null, Math.sign(at(p) - at(page)) || "out");
 }
@@ -497,7 +513,7 @@ function renderDetail() {
   d.dataset.sig = sig;
   const live = a.clones.filter(p => p.running).length;
   $("dHero").innerHTML = `${iconHtml(a)}<div><h2>${esc(a.name)}</h2><p>${a.clones.length
-    ? esc(cloneCount(a.clones.length)) + (live ? ` · ${live} ${esc(t("running"))}` : "") : esc(t("readyBody"))}</p></div>${a.clones.length && canMove(a.key) ? `<button class="btn" id="dChats">${svg("chat")}${esc(t("convBtn"))}</button>` : ""}`;
+    ? esc(cloneCount(a.clones.length)) + (live ? ` · ${live} ${esc(t("running"))}` : "") : esc(t("readyBody"))}</p></div>${a.clones.length && canMove(a.key) ? `<button class="btn" id="dChats"${TRAY ? ' data-tip="convBtn"' : ""}>${svg("chat")}${esc(t("convBtn"))}</button>` : ""}`;
   if ($("dChats")) $("dChats").onclick = () => openChats(a.name);
   const tool = (p, k, ic, tip, c = "") => `<button class="icon tool ${c}" data-act="${k}" data-id="${esc(idOf(p))}" data-tip="${tip}" aria-label="${esc(`${t(tip)}: ${p.name}`)}">${svg(ic)}</button>`;
   // Renaming and deleting happen in the row itself: the row turns into the question.
@@ -516,7 +532,7 @@ function renderDetail() {
   if (shownRows?.key === a.key) $("dCards").querySelectorAll(".pcard").forEach(el => {
     const id = el.dataset.prof;
     if (!shownRows.ids.includes(id)) move(el, [{ opacity: 0, transform: "translateY(-10px)" }, { opacity: 1, transform: "none" }], 320);
-    else if (asked !== shownRows.asked && (id === asked || id === shownRows.asked)) [...el.children].forEach(c => move(c, [{ opacity: 0, transform: "translateX(10px)" }, { opacity: 1, transform: "none" }], 220));
+    else if (asked !== shownRows.asked && (id === asked || id === shownRows.asked)) [...el.children].forEach(c => move(c, [{ opacity: 0, transform: `translateX(${10 * side()}px)` }, { opacity: 1, transform: "none" }], 220));
   });
   shownRows = { key: a.key, ids, asked };
   if (editing) bindEdit();
@@ -657,6 +673,8 @@ async function act(kind, p) {
   if (!p) return;
   closeMenus(); hideTip();
   if (busy) return;
+  // From the main window a clone goes straight to the Trash: it can be restored from there.
+  if (kind === "delete" && page === "home") { if (await trashClone(p)) await refresh(true); return; }
   if (["rename", "delete", "clone"].includes(kind)) {
     const k = keyOf(p.app);
     if (opened !== k) openApp(k);
@@ -693,6 +711,18 @@ function bindEdit() {
     i.focus(); i.select();
   } else document.querySelector('[data-ed="no"]')?.focus();
 }
+// Moves a clone to the Trash and folds its row away. false = it stayed, and the footer says why.
+async function trashClone(p) {
+  lock(true);
+  try { await invoke("delete_profile", { app: p.app, name: p.name, stamp: stamp() }); }
+  catch (e) { say(e, "err"); return false; }
+  finally { lock(false); }
+  say(`${t("movedTrash")}: ${p.name}`, "ok");
+  updateTrashBadge();
+  await fold([...document.querySelectorAll(page === "home" ? "#list .kid" : "#dCards .pcard")].find(x => x.dataset.prof === idOf(p)));
+  return true;
+}
+const fold = el => el && move(el, [{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: 0, minHeight: 0, paddingTop: 0, paddingBottom: 0, opacity: 0 }], 200, { fill: "forwards" })?.finished;
 function stopEdit() { editing = null; renderDetail(); measureProfiles(); }
 async function finishEdit() {
   const p = profBy(editing.id), name = editing.value.trim();
@@ -702,13 +732,9 @@ async function finishEdit() {
       if (!name) return say(t("bothRequired"), "err");
       if (name === p.name) return stopEdit();
       await invoke("rename_profile", { app: p.app, old: p.name, new: name });
-      say(`${t("renamed")} → ${name}`, "ok");
+      say(`${t("renamed")} ${RTL() ? "←" : "→"} ${name}`, "ok");
     } else {
-      await invoke("delete_profile", { app: p.app, name: p.name, stamp: stamp() });
-      say(`${t("movedTrash")}: ${p.name}`, "ok");
-      const el = [...document.querySelectorAll("#dCards .pcard")].find(x => x.dataset.prof === idOf(p));
-      if (el) await move(el, [{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: 0, minHeight: 0, paddingTop: 0, paddingBottom: 0, opacity: 0 }], 200, { fill: "forwards" })?.finished;
-      updateTrashBadge();
+      if (!await trashClone(p)) return;
     }
   } catch (e) { return say(e, "err"); }
   editing = null;
@@ -777,10 +803,10 @@ function showUpdate(u) {
   if (!u) return;
   updVer = u.version;
   const b = $("updBtn");
-  b.textContent = `↑ ${t("updTo")} ${u.version}`; b.disabled = false; b.hidden = false;
+  b.textContent = `↑ ${t("updTo")} ${ltr(u.version)}`; b.disabled = false; b.hidden = false;
   const c = $("chkUpd");
-  c.textContent = `${t("updTo")} ${u.version}`;
-  $("updMsg").textContent = `${t("updFound")} ${u.version}`; $("updMsg").className = "good";
+  c.textContent = `${t("updTo")} ${ltr(u.version)}`;
+  $("updMsg").textContent = `${t("updFound")} ${ltr(u.version)}`; $("updMsg").className = "good";
 }
 async function runUpdate() {
   const b = $("updBtn"), c = $("chkUpd");
@@ -809,7 +835,7 @@ $("chkUpd").onclick = async () => {
 let appVer = "";
 // called by applyLang: these labels carry a version number, so they are built here, not swept
 function relabelUpdate() {
-  if (appVer) $("verLine").textContent = `${t("versionWord")} ${appVer}`;
+  if (appVer) $("verLine").textContent = `${t("versionWord")} ${ltr(appVer)}`;
   if (updVer) showUpdate({ version: updVer });
 }
 invoke("app_version").then(v => { appVer = v; relabelUpdate(); }).catch(() => {});
@@ -817,7 +843,7 @@ invoke("pending_update").then(showUpdate).catch(() => {});
 window.__TAURI__.event?.listen("update-available", e => showUpdate(e.payload));
 
 /* ---------------------------------------------------------------- settings */
-const THEMES = ["dark", "light", "system"], LANGS = { en: "English", uz: "O‘zbek", ru: "Русский" };
+const THEMES = ["dark", "light", "system"], LANGS = { uz: "O‘zbekcha", ru: "Русский", en: "English", fr: "Français", de: "Deutsch", zh: "中文", ar: "العربية", es: "Español" };   // in the order the menu shows
 function labelPicks() {
   $("themePick").textContent = t(pref("theme") || "dark");
   $("langPick").textContent = LANGS[lang];
@@ -841,6 +867,82 @@ $("langPick").onclick = e => {
   openMenu(Object.keys(LANGS).map(v => ({ label: LANGS[v], on: v === lang, run: () => { lang = v; pref("lang", v); applyLang(); savePrefs(); } })), $("langPick"), "lang");
 };
 
+/* ---------------------------------------------------------------- AI (MCP, see mcp.rs) */
+// How each AI app is told about MultiPlace. Product names and commands are the same in every language.
+const AI_SETUP = {
+  "Claude Code": c => `claude mcp add --scope user multiplace -- "${c}" mcp`,
+  "Codex": c => `codex mcp add multiplace -- "${c}" mcp`,
+  aiOther: c => JSON.stringify({ mcpServers: { multiplace: { command: c, args: ["mcp"] } } }, null, 2),
+};
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); }
+  catch {   // a web view that keeps its clipboard closed still copies a selection
+    const a = document.createElement("textarea");
+    a.value = s; a.className = "sr"; document.body.append(a); a.select();
+    const ok = document.execCommand("copy"); a.remove();
+    if (!ok) throw new Error(t("aiNoCopy"));
+  }
+}
+let aiTimer = 0;
+$("aiPick").onclick = e => {
+  e.stopPropagation();
+  const b = $("aiPick");
+  openMenu(Object.keys(AI_SETUP).map(k => ({ label: k === "aiOther" ? t(k) : k, icon: "copy", run: async () => {
+    try { await copyText(AI_SETUP[k](await invoke("mcp_command"))); } catch (err) { return say(err, "err"); }
+    clearTimeout(aiTimer);
+    b.textContent = t("copiedBtn");
+    say(t(k === "aiOther" ? "aiPasteJson" : "aiPasteTerm"), "ok");
+    aiTimer = setTimeout(() => { b.textContent = t("aiConnect"); }, 2400);
+  } })), b, "ai");
+};
+
+// An AI's work is shown as it happens: a line that says who does what, and the clone's own page,
+// unless the person is in the middle of something here.
+let aiRev = 0, touched = 0, aiHide = 0;
+for (const k of ["pointerdown", "keydown"]) document.addEventListener(k, () => { touched = Date.now(); }, true);
+const AI_SAY = {   // verb -> [while it works, when it is done]
+  create: [() => t("creating"), () => t("created")], clone: [() => t("creating"), () => t("cloned")],
+  launch: [() => t("launching"), () => t("aiLaunched")], stop: [() => t("quitting"), () => t("stoppedMsg")],
+  rename: [() => t("rename"), () => t("renamed")], trash: [() => t("moveTrash"), () => t("movedTrash")],
+  restore: [() => t("restoring"), () => t("aiRestored")], sessions: [() => t("copyingBtn"), e => t("chatsCopied").replace("__N__", e.note)],
+  show: [() => "", () => ""],
+};
+function aiText(e) {
+  const side = n => e.verb === "sessions" ? placeName(n) : n, names = e.names.map(side);
+  const who = names.join(["rename", "sessions"].includes(e.verb) ? (RTL() ? " ← " : " → ") : ", ");
+  if (e.state === "failed") return e.note;
+  const said = AI_SAY[e.verb]?.[e.state === "done" ? 1 : 0](e) || "";
+  return `${said.replace(/[:.…]+$/, "")}: ${e.app} · ${who}${e.state === "done" && ["create", "clone"].includes(e.verb) && e.note ? ` (${e.note})` : ""}`;
+}
+async function aiShow(e) {
+  if (e.verb !== "show") {
+    const box = $("aiToast");
+    clearTimeout(aiHide);
+    box.dataset.state = e.state;
+    box.querySelector("span").innerHTML = `<b>${esc(e.client)}</b> ${esc(aiText(e))}`;
+    box.hidden = false;
+    requestAnimationFrame(() => box.classList.add("on"));
+    // a long copy keeps its line; one whose AI app died mid-way does not stay for ever
+    aiHide = setTimeout(() => { box.classList.remove("on"); setTimeout(() => { if (!box.classList.contains("on")) box.hidden = true; }, 260); }, e.state === "working" ? 600000 : 7000);
+  }
+  if (e.verb === "show" && !TRAY && e.state === "working") invoke("open_main").catch(() => {});
+  if (busy) return;
+  await refresh(true);
+  if (e.verb === "trash" || e.verb === "restore") { updateTrashBadge(); if (page === "trash") loadTrash(true); }
+  const free = !editing && !menuFor && !document.querySelector(".backdrop.open") && Date.now() - touched > 4000;
+  const a = appBy(keyOf(e.app));
+  if (a && free && ["home", "detail"].includes(page) && opened !== a.key && (a.clones.length || e.verb === "show")) openApp(a.key);
+  const ids = e.names.map(n => `${e.app}/${n}`);
+  document.querySelectorAll("[data-prof]").forEach(x => { if (ids.includes(x.dataset.prof)) { x.classList.add("byAi"); setTimeout(() => x.classList.remove("byAi"), 2500); } });
+}
+let aiBusy = false;
+setInterval(async () => {
+  if (aiBusy || document.hidden) return;
+  aiBusy = true;
+  try { for (const e of await invoke("ai_activity", { after: aiRev }) || []) { aiRev = Math.max(aiRev, e.rev); await aiShow(e); } } catch { /* the next round tries again */ }
+  aiBusy = false;
+}, 700);
+
 /* ---------------------------------------------------------------- backup & restore */
 // A file dialog takes the focus, and the panel hides when it loses it: hold it open meanwhile.
 const held = f => async (...a) => {
@@ -853,7 +955,7 @@ const EV = { "account file":"evAccountFile", "account store":"evAccountStore",
              "cookies (encrypted)":"evCookiesEnc", "cookies (plaintext)":"evCookiesPlain",
              "local web data":"evWebData" };
 const evText = e => (EV[e] ? t(EV[e]) : e);
-const human = b => { const u=["B","KB","MB","GB","TB"]; let v=b,i=0; while(v>=1024&&i<u.length-1){v/=1024;i++;} return i?`${v.toFixed(1)} ${u[i]}`:`${b} B`; };
+const human = b => { const u=["B","KB","MB","GB","TB"]; let v=b,i=0; while(v>=1024&&i<u.length-1){v/=1024;i++;} return ltr(i?`${v.toFixed(1)} ${u[i]}`:`${b} B`); };
 // Whether the bash CLI is installed. Claude's conversation transfer runs through it, so that
 // button is hidden rather than offered and then failing. Set once at start-up.
 let hasCli = false;
@@ -896,7 +998,6 @@ function appRow(a, i) {
   return `<div class="arow">${iconHtml({ key: keyOf(a.name), name: a.name, clones: [] }, 1)}
       <span class="n"><b>${esc(a.name)}</b><span><span class="ev">${esc(evText(a.evidence))} · </span><span class="sz" data-sz="${i}">${esc(t("measuring"))}</span></span></span>
       <span class="ra">
-        ${canMove(keyOf(a.name)) ? btnOr("ghost", `data-conv="${i}"`, "chat", "convBtn") : ""}
         ${btnOr("ghost", `data-bk="${i}"`, "box", "bkBtn", `${t("bkBtn")} ▾`)}
         ${btnOr("ghost", `data-rs="${i}"`, "undo", "rsBtn")}
       </span>
@@ -974,8 +1075,6 @@ $("appList").onclick = e => {
     if (!wasOpen) { bkRow = +d.bk; placeMenu(m, btn); }
   } else if (d.rs !== undefined) {
     restoreFromFile($(`rs${d.rs}`), apps[+d.rs].name);   // another app's file is refused
-  } else if (d.conv !== undefined) {
-    openChats(apps[+d.conv].name);
   }
 };
 $("bkMenu").onclick = e => {
@@ -998,7 +1097,7 @@ async function exportProfile(p) {
     });
     if (!path) return;
     lock(true);
-    say(`${t("exporting")} ${p.app} · ${p.name}…`);
+    say(`${t("exporting")} ${p.app} · ${p.name}`);
     const msg = await invoke("export_profile", { app: p.app, name: p.name, out: path });
     say(`${t("done")} — ${msg}. ${t("credentialWarning")}`, "ok");
   } catch (e) { say(e, "err"); }
@@ -1041,7 +1140,7 @@ async function restoreFromFile(st, onlyFor = null) {
       return;
     }
     const ok = await dialog().confirm(
-      `${t("archiveHolds")}: ${m.app} — ${kindText(m.kind)}, ${m.paths.length} path(s), ${m.os}, ${m.created}`,
+      `${t("archiveHolds")}: ${m.app} — ${kindText(m.kind)}, ${t("archiveParts").replace("__N__", m.paths.length)}, ${m.os}, ${ltr(m.created)}`,
       { title: t("restoreFrom"), kind: "warning" });
     if (!ok) return;
     st.textContent = t("restoring"); st.className = "hint";
@@ -1064,7 +1163,7 @@ let toAccts = [];
 const checked = new Set();   // survives filtering, so narrowing the list does not lose ticks
 
 let chatApp = "Claude";
-const ownChats = key => key === "chatgpt" || key === "antigravity";
+const ownChats = key => ["chatgpt", "antigravity", "grok build", "cursor", "deepseek harness", "hermes", "opencode"].includes(key);
 const cloneNames = key => rows.filter(p => keyOf(p.app) === key).map(p => p.name);
 const canMove = key => key === "claude" ? hasCli : ownChats(key) && cloneNames(key).length > 0;
 const isClaude = () => keyOf(chatApp) === "claude";
@@ -1089,26 +1188,18 @@ function fillTargets() {
   if (to.value === from.value) to.value = targets.find(n => n !== from.value) || "main";
 }
 
-// 1 session / 2 sessions; Russian also needs 2–4 сессии vs 5+ сессий
-function sessNoun(n) {
-  // English "21 sessions" but Russian "21 сессия": the mod-10 rule is Russian-only
-  if (lang !== "ru") return n === 1 ? t("sessWord1") : t("sessWord");
-  const m10 = n % 10, m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return t("sessWord1");
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return t("sessWord2");
-  return t("sessWord");
-}
+const sessCount = n => count(n, "sessWord1", "sessWord2", "sessWord", "sessMany");
 const shortId = id => id.split("/").map(x => x.slice(0, 8)).join("/");
 function acctLabel(a) {
-  const parts = [a.sessions ? `${a.sessions} ${sessNoun(a.sessions)}` : t("emptyFolder")];
-  if (a.last && a.last !== "-") parts.push(`${t("lastWord")} ${a.last.slice(0, 10)}`);
+  const parts = [a.sessions ? sessCount(a.sessions) : t("emptyFolder")];
+  if (a.last && a.last !== "-") parts.push(`${t("lastWord")} ${ltr(a.last.slice(0, 10))}`);
   if (a.live) parts.push(t("usedToday"));
   const first = (a.titles || "").split(" | ")[0];
   return `${parts.join(" · ")}${first ? ` — ${first}` : ""}  (${shortId(a.id)})`;
 }
 const acctOption = a => `<option value="${esc(a.id)}" title="${esc(a.titles)}">${esc(acctLabel(a))}</option>`;
 
-function sessStatus(msg, kind = "") { const s = $("sStatus"); s.textContent = msg; s.className = "hint " + kind; }
+function sessStatus(msg, kind = "") { const s = $("sStatus"); s.textContent = msg; s.className = "hint pad " + kind; }
 const sessPicks = () => [...document.querySelectorAll("#sList input:checked")].map(i => i.value);
 const visibleSess = () => { const f = $("sFromAcct").value; return f ? sess.filter(s => s.account === f) : sess; };
 
@@ -1132,7 +1223,6 @@ function markNeed() {
 let sessSeq = 0, fromSeq = 0, toSeq = 0;
 
 function renderSess() {
-  $("sTitle").textContent = chatsTitle();
   markNeed();
   const box = $("sList"), list = visibleSess();
   const many = new Set(sess.map(s => s.account)).size > 1 && !$("sFromAcct").value;
@@ -1161,7 +1251,7 @@ async function loadSessions() {
     const got = isClaude() ? await invoke("claude_sessions", { profile: from })
       : (await invoke("app_chats", { app: chatApp, profile: from })).map(c => ({
           index: c.id, title: c.title || t("untitled"), account: "", cwd: c.folder,
-          date: [c.updated ? new Date(c.updated * 1000 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16).replace("T", " ") : "", c.archived ? t("archived") : ""].filter(Boolean).join(" · "),
+          date: [c.updated ? ltr(new Date(c.updated * 1000 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16).replace("T", " ")) : "", c.archived ? t("archived") : ""].filter(Boolean).join(" · "),
         }));
     if (mine !== sessSeq) return;
     sess = got;
@@ -1220,20 +1310,46 @@ async function loadToAccounts() {
   markNeed();
 }
 
+// The apps whose sessions can be moved, as tiles or rows like the apps list. Nothing is done from
+// here: a tile, a row and its button all open the app's own page.
+const movable = () => catalogue().filter(a => canMove(a.key));
+const sessTile = a => `<div class="tile"><button class="open" data-chat="${esc(a.key)}">${iconHtml(a)}<span class="cap"><b title="${esc(a.name)}">${esc(a.name)}</b><span>${appSub(a)}</span></span></button></div>`;
+const sessRow = a => `<div class="group"><div class="lrow app"><button class="who" data-chat="${esc(a.key)}">${iconHtml(a, 1)}<span class="txt"><b>${esc(a.name)}</b><span class="sub">${appSub(a)}</span></span></button>
+  ${btnOr("go", `data-chat="${esc(a.key)}"`, "chat", "convBtn")}</div></div>`;
+function renderSessApps() {
+  const all = movable(), q = $("q").value.trim().toLowerCase(), box = $("sApps"), keep = box.scrollTop;
+  const list = all.filter(a => !q || a.name.toLowerCase().includes(q));
+  if (list.length) box.innerHTML = view === "grid" ? `<div class="grid">${list.map(sessTile).join("")}</div>` : list.map(sessRow).join("");
+  else if (all.length) box.innerHTML = `<div class="empty"><b>${esc(t("noMatch"))}</b></div>`;
+  else box.innerHTML = `<div class="empty">${svg("chat")}<b>${esc(t(ready ? "noChatApps" : "scanning"))}</b>${ready ? esc(t("noChatAppsB")) : ""}</div>`;
+  box.scrollTop = keep;
+  loadIcons(list);
+}
+function sessHead() {
+  const a = appBy(keyOf(chatApp)) || { key: keyOf(chatApp), name: chatApp, clones: [] };
+  $("sHead").innerHTML = `${iconHtml(a, 1)}<div><h2>${esc(a.name)}</h2><p>${esc(t("sessionsNote"))}</p></div>`;
+  loadIcons([a]);
+}
 function openChats(app, from) {
-  closeMenus();
+  // the page grows out of the tile or row that was pressed
+  const at = page === "sessions" && $("sApps").querySelector(`[data-chat="${CSS.escape(keyOf(app))}"]`)?.closest(".tile,.group")?.getBoundingClientRect();
+  const st = $("stage").getBoundingClientRect();
+  $("transfer").dataset.at = "";
+  go("transfer", null, at ? { x: at.left + at.width / 2 - st.left, y: at.top + at.height / 2 - st.top } : "in");
   sessStatus(""); hideToast(); xferButton("");
   chatApp = app;
+  sessHead();
   for (const id of ["sImport", "sExport"]) $(id).hidden = !isClaude();
   fillTargets();
   if (from) {
     $("sFrom").value = from;
     if (!isClaude()) $("sTo").value = "main";
+    else if ($("sTo").value === from) $("sTo").value = profileTargets().find(n => n !== from) || "main";
   }
   lastFrom = $("sFrom").value; lastTo = $("sTo").value;
-  go("sessions");
   loadSessions(); loadFromAccounts(); loadToAccounts();
 }
+$("chatsBtn").onclick = () => { place("sessions"); render(); };
 
 // Picking the same clone twice swaps the sides: there is nothing to copy onto itself.
 let lastFrom = "main", lastTo = "main";
@@ -1388,10 +1504,10 @@ async function updateTrashBadge() {
 }
 
 let trashItems = [];
-function trashStatus(msg, kind = "") { const s = $("trashStatus"); s.textContent = msg; s.className = "hint " + kind; }
+function trashStatus(msg, kind = "") { const s = $("trashStatus"); s.textContent = msg; s.className = "hint pad " + kind; }
 
 function trashRow(it, i) {
-  const when = it.deleted_at ? `${t("deletedWord")} ${it.deleted_at}` : "";
+  const when = it.deleted_at ? `${t("deletedWord")} ${ltr(it.deleted_at)}` : "";
   let icon = svg("file"), title = it.id, bits = [];
   if (it.kind === "profile") {
     icon = svg("copy"); title = `${it.app || t("unknownApp")} · ${it.name || it.id}`; bits = [t("kProfile")];
@@ -1409,23 +1525,22 @@ function trashRow(it, i) {
       <span class="kind ${esc(it.kind)}">${icon}</span>
       <span class="n"><b title="${esc(it.id)}">${esc(title)}</b><span>${esc(bits.join(" · "))}</span></span>
       ${it.restorable ? btnOr("ghost", `data-restore="${i}"`, "undo", "restore") : ""}
-      ${btnOr("ghost", `data-reveal="${i}"`, "folder", "open")}
+      ${btnOr("ghost del", `data-erase="${i}"`, "bin", "delete")}
     </div>`;
 }
 
-async function loadTrash() {
+// `keep` = the rows stay until the new list is in, so the page does not blink.
+async function loadTrash(keep = false) {
   const box = $("trashList");
-  box.innerHTML = `<div class="empty">${esc(t("readingTrash"))}</div>`;
+  if (!keep) box.innerHTML = `<div class="empty">${esc(t("readingTrash"))}</div>`;
   try { trashItems = await invoke("trash_list"); }
   catch (e) { box.innerHTML = `<div class="hint bad">${esc(String(e))}</div>`; return; }
   $("trashEmpty").disabled = !trashItems.length;
   if (!trashItems.length) { box.innerHTML = `<div class="empty">${svg("bin")}${esc(t("trashEmptyNow"))}</div>`; updateTrashBadge(); return; }
   box.innerHTML = trashItems.map(trashRow).join("");
-  stagger(box, ".arow", 18, 10);
+  if (!keep) stagger(box, ".arow", 18, 10);
   box.querySelectorAll("[data-restore]").forEach(b => { b.onclick = () => restoreTrash(trashItems[+b.dataset.restore]); });
-  box.querySelectorAll("[data-reveal]").forEach(b => {
-    b.onclick = () => invoke("trash_reveal", { id: trashItems[+b.dataset.reveal].id }).catch(e => trashStatus(String(e), "bad"));
-  });
+  box.querySelectorAll("[data-erase]").forEach(b => { b.onclick = () => eraseTrash(trashItems[+b.dataset.erase], b); });
   updateTrashBadge();
 }
 
@@ -1438,15 +1553,41 @@ async function restoreTrash(it) {
   } catch (e) { trashStatus(String(e), "bad"); }
 }
 
+// Erasing cannot be undone, so it is the one thing here that asks first. Resolves to true or false.
+let answer = () => {};
+function ask(title, body, yes) {
+  closeMenus(); hideTip();
+  const bd = $("bdAsk"), was = document.activeElement;
+  answer(false);
+  $("askTitle").textContent = title; $("askBody").textContent = body; $("askYes").textContent = yes;
+  bd.classList.add("open");
+  $("askNo").focus({ preventScroll: true });
+  return new Promise(done => {
+    answer = ok => { answer = () => {}; bd.classList.remove("open"); was?.focus?.({ preventScroll: true }); done(ok); };
+  });
+}
+$("askNo").onclick = () => answer(false);
+$("askYes").onclick = () => answer(true);
+$("bdAsk").onclick = e => { if (e.target === $("bdAsk")) answer(false); };
+
+async function eraseTrash(it, btn) {
+  const row = btn.closest(".arow"), name = row.querySelector(".n b").textContent;
+  if (!await ask(t("eraseTitle"), t(it.kind === "profile" ? "eraseProfile" : "eraseItem").replace("__N__", name), t("eraseBtn"))) return;
+  row.querySelectorAll("button").forEach(b => { b.disabled = true; });
+  say("");
+  try {
+    await invoke("trash_delete", { id: it.id });
+    trashStatus(`${t("erased")} ${name}`, "good");
+    await fold(row);
+  } catch (e) { trashStatus(String(e), "bad"); }
+  await loadTrash(true);
+}
+
 $("trashBtn").onclick = () => { place("trash"); trashStatus(""); loadTrash(); };
 $("trashEmpty").onclick = async () => {
   if (!trashItems.length) return;
   const total = trashItems.reduce((a, it) => a + it.bytes, 0);
-  // The one irreversible action in the app: always confirmed, with what and how much.
-  const ok = await dialog().confirm(
-    t("emptyConfirm").replace("__N__", trashItems.length).replace("__S__", human(total)),
-    { title: t("emptyTrash"), kind: "warning" });
-  if (!ok) return;
+  if (!await ask(t("emptyTrash"), t("emptyConfirm").replace("__N__", trashItems.length).replace("__S__", human(total)), t("eraseBtn"))) return;
   try {
     const msg = await invoke("trash_empty");
     trashStatus(`${t("emptied")} ${msg}`, "good");
@@ -1476,6 +1617,7 @@ if (TRAY) {
   await refresh(true);
   scanApps();
   try { hasCli = await invoke("advanced_available"); } catch (_) {}
+  render();   // which apps have sessions to move depends on it
   updateTrashBadge();
   try {
     if (!(await invoke("in_start_menu")) && navigator.userAgent.includes("Windows")) $("pin").hidden = false;

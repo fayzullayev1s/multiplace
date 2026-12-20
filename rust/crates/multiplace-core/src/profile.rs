@@ -54,7 +54,7 @@ pub fn list() -> Result<Vec<Profile>, Error> {
             out.push(Profile {
                 app: app.clone(),
                 name,
-                running: s.is_running(),
+                running: s.is_open(),
                 certain: s.is_certain(),
                 data_dir,
             });
@@ -134,7 +134,7 @@ pub fn export(app: &str, name: &str, out: &std::path::Path, now: &str) -> Result
 /// processes existed that could not be inspected, and acting on a live profile corrupts it.
 fn require_idle(app: &str, name: &str) -> Result<(), Error> {
     let data = paths::profile_data_dir(app, name)?;
-    let s = proc::sweep(&data);
+    let s = proc::settle(&data);
     if s.is_running() {
         return Err(Error::Running(format!("{app}/{name}")));
     }

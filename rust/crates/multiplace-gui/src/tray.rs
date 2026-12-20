@@ -170,9 +170,42 @@ pub fn show_panel(app: &AppHandle) {
     }
 }
 
+/// The icon's own right-click menu, kept so its words can follow the chosen language.
+struct IconMenu {
+    open: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+/// "Open MultiPlace" and "Quit". The page has its own words in i18n.js; this menu is the system's.
+fn menu_words(lang: Option<&str>) -> (&'static str, &'static str) {
+    match lang {
+        Some("uz") => ("MultiPlace’ni ochish", "Chiqish"),
+        Some("ru") => ("Открыть MultiPlace", "Выйти"),
+        Some("fr") => ("Ouvrir MultiPlace", "Quitter"),
+        Some("de") => ("MultiPlace öffnen", "Beenden"),
+        Some("zh") => ("打开 MultiPlace", "退出"),
+        Some("ar") => ("فتح MultiPlace", "إنهاء"),
+        Some("es") => ("Abrir MultiPlace", "Salir"),
+        _ => ("Open MultiPlace", "Quit"),
+    }
+}
+
+/// Reads the shared language and words the icon's menu in it. Called at start, whenever the page
+/// reads or saves the settings, and when the pointer reaches the icon (the other Mac app may have
+/// changed the language meanwhile).
+pub fn relabel(app: &AppHandle) {
+    let Some(m) = app.try_state::<IconMenu>() else { return };
+    let prefs = crate::read_prefs();
+    let (o, q) = menu_words(prefs.as_ref().and_then(|p| p["lang"].as_str()));
+    let _ = m.open.set_text(o);
+    let _ = m.quit.set_text(q);
+}
+
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open MultiPlace", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let (o, q) = menu_words(None);
+    let open = MenuItem::with_id(app, "open", o, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", q, true, None::<&str>)?;
+    app.manage(IconMenu { open: open.clone(), quit: quit.clone() });
     let menu = Menu::with_items(app, &[&open, &quit])?;
     let b = TrayIconBuilder::with_id("main").tooltip("MultiPlace").menu(&menu).show_menu_on_left_click(false);
     // macOS tints a template image itself, black or white to suit the menu bar
@@ -186,11 +219,15 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         _ => {}
     })
     .on_tray_icon_event(|tray, e| {
+        if matches!(e, TrayIconEvent::Enter { .. }) {
+            relabel(tray.app_handle());
+        }
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = e {
             toggle(tray.app_handle(), rect);
         }
     })
     .build(app)?;
+    relabel(app);
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-# multiplace.ps1 — prototype multi-profile launcher for Windows
+﻿# multiplace.ps1 — prototype multi-profile launcher for Windows
 # Companion to the macOS/Linux `multiplace` bash script. Same verified mechanism:
 #   Start-Process <App.exe> -ArgumentList "--user-data-dir=<profile dir>"
 #     (EQUALS form; the isolation lever is Electron/Chromium, so it is cross-platform)
@@ -15,7 +15,7 @@ param([Parameter(Position=0)][string]$Command = "help",
       [Parameter(ValueFromRemainingArguments=$true)][string[]]$Rest)
 
 $ErrorActionPreference = "Stop"
-$VERSION = "0.3.0"
+$VERSION = "0.5.0"
 
 $Root      = if ($env:MULTIPLACE_HOME) { $env:MULTIPLACE_HOME } else { Join-Path $env:APPDATA "MultiPlace" }
 $Earlier   = "MultiP-lace", "Multiapp"   # the names of 0.4.0, and up to 0.3.6: clones made then stay usable
@@ -79,14 +79,136 @@ function Require-App($key) {
 }
 
 function Running-Procs($dir) {
+  # by the switch, or a program that lives in the profile's own folder (proc::lives_in)
+  $own = ($dir -replace "\\data$", "") + "\"
   Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -and $_.CommandLine.Contains("--user-data-dir=$dir") }
+    Where-Object { ($_.CommandLine -and ($_.CommandLine.Contains("--user-data-dir=$dir") -or $_.CommandLine.Contains("--user-data-dir=`"$dir`""))) -or
+      ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($own, [StringComparison]::OrdinalIgnoreCase)) }
+  # Hermes's background program names the profile only in its environment; its pid file says who it is
+  # (Grok Build's helper too, and it stays until it is asked to quit)
+  foreach ($n in @("hermes-home\gateway.pid", "*hermes*"), @("grok-home\daemon.json", "*agent-host*")) {
+    $f = Join-Path $dir $n[0]
+    if (-not (Test-Path $f)) { continue }
+    $id = try { (Get-Content $f -Raw | ConvertFrom-Json).pid } catch { $null }
+    if ($id) { Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like $n[1] -or $_.Name -in "Cursor.exe", "Grok Build.exe" } }
+  }
 }
 function Is-Running($dir) { [bool](Running-Procs $dir) }
 
+# Home entries that hold an app's account or sessions (adapter::OWN_HOME in the Rust core)
+$OwnHome = @{
+  "qoder"     = ".qoder", ".config/Qoder", ".config/com.qoder.app.stable"
+  "qoderwork" = ".qoderwork", ".qoder"
+  "trae"      = ".trae", ".config/Trae"
+  "devin"     = ".codeium", ".devin", ".devin-shared", ".windsurf", ".config/devin", ".local/share/devin"
+  "zcode"     = @(".zcode")
+  "githubcopilot" = ".copilot", ".config/github-copilot", ".config/com.github.githubapp", ".local/share/com.github.githubapp", ".cache/copilot"
+  "opencode"  = ".config/opencode", ".local/share/opencode", ".local/state/opencode", ".cache/opencode", ".config/ai.opencode.desktop", ".local/share/ai.opencode.desktop"
+  "kiro"      = ".kiro", ".kiro-shared", ".aws/sso"
+}
+
+function Is-Link($p) { $i = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue; [bool]($i -and ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)) }
+
+function Link-All($to, $from, $skip) {
+  foreach ($e in Get-ChildItem -LiteralPath $from -Force -ErrorAction SilentlyContinue) {
+    $link = Join-Path $to $e.Name
+    if ($skip -contains $e.Name -or $e.Name -like "ntuser*" -or (Test-Path -LiteralPath $link)) { continue }
+    if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }  # "My Documents" and the like
+    $type = if ($e.PSIsContainer) { "Junction" } else { "HardLink" }        # neither asks for administrator rights
+    New-Item -ItemType $type -Path $link -Value $e.FullName -ErrorAction SilentlyContinue | Out-Null
+  }
+}
+
+# A home folder of the profile's own: links to all of the real one but the app's entries (launch::plain_home)
+function Plain-Home($data, $entries) {
+  $real = $env:USERPROFILE; $h = Join-Path (Split-Path $data -Parent) "home"
+  $own = @("Library", "AppData", ".Trash", ".CFUserTextEncoding")
+  New-Item -ItemType Directory -Force -Path (Join-Path $h "AppData\Roaming"), (Join-Path $h "AppData\Local") | Out-Null
+  foreach ($e in $entries) {
+    $parts = $e.Split("/"); $own += $parts[0]; $at = ""
+    for ($i = 0; $i -lt $parts.Count; $i++) {
+      $at = if ($at) { "$at/$($parts[$i])" } else { $parts[$i] }
+      $d = Join-Path $h $at
+      if (Is-Link $d) { [IO.Directory]::Delete($d) }  # the link only, never what it points to
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      if ($i -lt $parts.Count - 1) {
+        $skip = $entries | Where-Object { $_.StartsWith("$at/") } | ForEach-Object { $_.Substring($at.Length + 1).Split("/")[0] }
+        Link-All $d (Join-Path $real $at) $skip
+      }
+    }
+  }
+  Link-All $h $real $own
+  $h
+}
+
+# What an app must be told so that its account and sessions are the profile's own
+function Own-Env($exe, $data) {
+  $id = ([IO.Path]::GetFileNameWithoutExtension($exe)).ToLower() -replace "[ _-]", ""
+  if ($id -eq "github") { $id = "githubcopilot" } elseif ($id -eq "opencodedesktop") { $id = "opencode" }  # adapter::plain_stem
+  $v = @{}
+  switch ($id) {  # adapter::ENV_HOME in the Rust core
+    "kimicode" { $v.KIMI_CODE_HOME = Join-Path $data "kimi-home" }
+    "zcode" { $v.ZCODE_DESKTOP_USER_DATA_DIR = $data }
+    "factory" { $v.FACTORY_HOME_OVERRIDE = Join-Path $data "factory-home" }
+    "goose" { $v.GOOSE_PATH_ROOT = Join-Path $data "goose-home" }
+  }
+  foreach ($d in @($v.Values)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+  # the keys go to that folder, not to the one credential store of the whole computer
+  if ($id -eq "factory") { $v.FACTORY_DISABLE_KEYRING = "1" }
+  if ($id -eq "goose") { $v.GOOSE_DISABLE_KEYRING = "true" }
+  if ($OwnHome.ContainsKey($id)) {
+    $h = Plain-Home $data $OwnHome[$id]
+    # it asks Windows for the home folder, not USERPROFILE
+    if ($id -eq "githubcopilot") { $v.COPILOT_HOME = Join-Path $h ".copilot" }
+    if ($id -eq "opencode") {  # a port of its own for its service (launch::opencode_port)
+      $sha = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($data.ToLower()))
+      $f = Join-Path $h ".config\opencode\service.json"; $j = [pscustomobject]@{}
+      if (Test-Path $f) { $j = Get-Content $f -Raw | ConvertFrom-Json }
+      $j | Add-Member -NotePropertyName port -NotePropertyValue (20000 + [BitConverter]::ToUInt16($sha, 0) % 8000) -Force
+      [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 9))  # without a byte order mark
+    }
+    $v.USERPROFILE = $h; $v.APPDATA = Join-Path $h "AppData\Roaming"; $v.LOCALAPPDATA = Join-Path $h "AppData\Local"
+  }
+  $v
+}
+
 function Launch($exe, $data, $extra) {
-  $args = @("--user-data-dir=$data") + $extra
-  Start-Process -FilePath $exe -ArgumentList $args
+  # not $args, which is PowerShell's own; no empty entries; quoted, because Start-Process joins them with spaces
+  $argv = @("--user-data-dir=$data") + @($extra | Where-Object { $_ }) | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '"') { $k, $v = $_ -split '=', 2; if ($null -ne $v) { "$k=`"$v`"" } else { "`"$_`"" } } else { $_ } }
+  $own = Own-Env $exe $data; $wasOwn = @{}
+  foreach ($k in $own.Keys) { $wasOwn[$k] = [Environment]::GetEnvironmentVariable($k) }
+  # DeepSeek Harness keeps its sign-in and sessions in DSH_HOME, which --user-data-dir does not move
+  $was = $env:DSH_HOME
+  $names = "HERMES_HOME", "HERMES_DESKTOP_USER_DATA_DIR", "HERMES_DESKTOP_HERMES_ROOT", "MOLTEN_GLASS_DAEMON_DIR"
+  $wasH = $names | ForEach-Object { [Environment]::GetEnvironmentVariable($_) }
+  # Hermes does the same in HERMES_HOME; the installer opens the app it built (launch::hermes_env)
+  if ((Split-Path $exe -Leaf) -in "Hermes.exe", "Hermes-Setup.exe") {
+    $hr = Join-Path $env:LOCALAPPDATA "hermes\hermes-agent"
+    if ((Split-Path $exe -Leaf) -eq "Hermes-Setup.exe") {
+      $exe = "win-unpacked", "win-arm64-unpacked" | ForEach-Object { Join-Path $hr "apps\desktop\release\$_\Hermes.exe" } |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+      if (-not $exe) { throw "Hermes is not set up yet: open it once and let it finish installing" }
+    }
+    $env:HERMES_HOME = Join-Path $data "hermes-home"
+    New-Item -ItemType Directory -Force -Path $env:HERMES_HOME | Out-Null
+    $env:HERMES_DESKTOP_USER_DATA_DIR = $data
+    if (Test-Path $hr) { $env:HERMES_DESKTOP_HERMES_ROOT = $hr }
+  }
+  # Grok Build's helper keeps the agents' sessions in this folder (launch::grok_home)
+  if ((Split-Path $exe -Leaf) -in "Cursor.exe", "Grok Build.exe") {
+    $env:MOLTEN_GLASS_DAEMON_DIR = Join-Path $data "grok-home"
+    New-Item -ItemType Directory -Force -Path $env:MOLTEN_GLASS_DAEMON_DIR | Out-Null
+  }
+  if ((Split-Path $exe -Leaf) -eq "DeepSeek Harness.exe") {
+    $env:DSH_HOME = Join-Path $data "dsh-home"
+    New-Item -ItemType Directory -Force -Path $env:DSH_HOME | Out-Null
+  }
+  foreach ($k in $own.Keys) { [Environment]::SetEnvironmentVariable($k, $own[$k]) }
+  try { Start-Process -FilePath $exe -ArgumentList $argv } finally {
+    foreach ($k in $own.Keys) { [Environment]::SetEnvironmentVariable($k, $wasOwn[$k]) }
+    $env:DSH_HOME = $was
+    for ($i = 0; $i -lt $names.Count; $i++) { [Environment]::SetEnvironmentVariable($names[$i], $wasH[$i]) }
+  }
 }
 
 # ------------------------------------------------------------------ commands
@@ -161,16 +283,52 @@ function Cmd-List($filter) {
   }
 }
 
+# Ask the windows of these processes to close, the twin of winquit.rs. Stop-Process would end the app on
+# the spot, with whatever is unsaved. First the close button; $firmly: what Windows itself asks when the
+# person signs out, because ZCode and others answer the close button by staying in the tray.
+function Ask-Quit([uint32[]]$ids, [bool]$firmly) {
+  if (-not ("MultiPlaceQuit" -as [type])) {
+    Add-Type -TypeDefinition @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class MultiPlaceQuit {
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr h, int what);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);
+  static bool Send(IntPtr h, uint m, int w) {
+    IntPtr r; return SendMessageTimeoutW(h, m, (IntPtr)w, (IntPtr)1, 2, 3000, out r) != IntPtr.Zero && r != IntPtr.Zero;
+  }
+  public static void Ask(uint[] ids, bool firmly) {
+    var own = new Dictionary<uint, List<IntPtr>>(); var seen = new List<IntPtr>();
+    foreach (var id in ids) own[id] = new List<IntPtr>();
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
+      if (own.ContainsKey(p)) { own[p].Add(h); if (IsWindowVisible(h) && (GetWindowLongW(h, -20) & 0x80) == 0) seen.Add(h); } return true; }, IntPtr.Zero);
+    if (!firmly && seen.Count > 0) { foreach (var h in seen) PostMessageW(h, 0x10, IntPtr.Zero, IntPtr.Zero); return; }
+    foreach (var w in own.Values) if (w.TrueForAll(h => Send(h, 0x11, 0))) foreach (var h in w) Send(h, 0x16, 1);
+  }
+}
+"@
+  }
+  [MultiPlaceQuit]::Ask($ids, $firmly)
+}
+
 function Cmd-Stop($key,$name) {
   if (-not $key -or -not $name) { Die "usage: multiplace stop <app> <profile>" }
   $data = Join-Path (ProfileDir $key $name) "data"
-  $procs = Running-Procs $data
-  if (-not $procs) { Die "no running instance for $key/$name" }
-  # stop the top-level process (shortest command line = main, not a --type= helper)
-  $main = $procs | Where-Object { $_.CommandLine -notmatch '--type=' } | Select-Object -First 1
-  if (-not $main) { $main = $procs | Select-Object -First 1 }
-  Stop-Process -Id $main.ProcessId
-  Info "sent quit to $key/$name (pid $($main.ProcessId))"
+  if (-not (Is-Running $data)) { Die "no running instance for $key/$name" }
+  for ($round = 0; $round -lt 7; $round++) {
+    $procs = @(Running-Procs $data)
+    if (-not $procs) { Info "$key/$name is stopped"; return }
+    $main = @($procs | Where-Object { $_.CommandLine -notmatch '--type=' })
+    if ($main) { $procs = $main }
+    Ask-Quit ([uint32[]]@($procs | ForEach-Object { $_.ProcessId })) ($round -ge 2)
+    for ($i = 0; $i -lt 3 -and (Is-Running $data); $i++) { Start-Sleep 1 }
+  }
+  if (Is-Running $data) { Die "$key/$name did not quit. It may be asking about unsaved work: look at its window" }
+  Info "$key/$name is stopped"
 }
 
 function Cmd-Clone($key,$src,$dst) {
@@ -253,7 +411,7 @@ function Cmd-Probe($key) {
   Start-Sleep 2
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   $verdict = if ($honored) { "HONORED"; $nv="supported" } else { "IGNORED"; $nv="unsupported" }
-  Info "$key: --user-data-dir= $verdict"
+  Info "${key}: --user-data-dir= $verdict"
   if (Test-Path $UserReg) {
     $lines = Get-Content $UserReg | ForEach-Object {
       if ($_ -match "^$key;") { $p = $_ -split ";",6; $p[4]=$nv; $p[5]="probe $(Get-Date -Format yyyy-MM-dd)"; ($p -join ";") } else { $_ }
@@ -302,7 +460,7 @@ profiles live in: $Profiles
 }
 
 # ------------------------------------------------------------------ dispatch
-$a = $Rest
+$a = @($Rest | Where-Object { $_ })   # "list" alone: no arguments is an empty list, not $null
 switch ($Command) {
   "apps"    { Cmd-Apps }
   "scan"    { Cmd-Scan }

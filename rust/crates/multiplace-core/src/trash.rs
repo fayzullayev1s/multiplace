@@ -193,37 +193,29 @@ pub fn restore(id: &str) -> Result<PathBuf, Error> {
     Ok(to)
 }
 
-/// Permanently delete everything in Trash. Returns (entries, bytes) removed.
+/// Permanently delete one entry. Returns the bytes removed.
 ///
-/// Each entry is checked against the MultiPlace root before removal, so a symlink or a moved root can
-/// never turn this into a delete somewhere else. The Trash folder itself is kept.
-pub fn empty() -> Result<(usize, u64), Error> {
-    let items = list()?;
-    let (mut n, mut bytes) = (0, 0);
-    for it in items {
-        let p = item_path(&it.id)?;
-        if std::fs::symlink_metadata(&p)?.file_type().is_symlink() {
-            return Err(Error::OutsideRoot(p.display().to_string()));
-        }
-        std::fs::remove_dir_all(&p)?;
-        n += 1;
-        bytes += it.bytes;
+/// The entry is checked against the MultiPlace root before removal, so a symlink or a moved root can
+/// never turn this into a delete somewhere else.
+pub fn remove(id: &str) -> Result<u64, Error> {
+    let p = item_path(id)?;
+    if std::fs::symlink_metadata(&p)?.file_type().is_symlink() {
+        return Err(Error::OutsideRoot(p.display().to_string()));
     }
-    Ok((n, bytes))
+    let bytes = appdata::dir_size(&p);
+    std::fs::remove_dir_all(&p)?;
+    Ok(bytes)
 }
 
-/// Open an entry in the platform file manager.
-pub fn reveal(id: &str) -> Result<(), Error> {
-    let p = item_path(id)?;
-    let cmd = if cfg!(target_os = "macos") {
-        "open"
-    } else if cfg!(target_os = "windows") {
-        "explorer"
-    } else {
-        "xdg-open"
-    };
-    let _ = std::process::Command::new(cmd).arg(&p).spawn()?;
-    Ok(())
+/// Permanently delete everything in Trash. Returns (entries, bytes) removed. The Trash folder itself
+/// is kept.
+pub fn empty() -> Result<(usize, u64), Error> {
+    let (mut n, mut bytes) = (0, 0);
+    for it in list()? {
+        bytes += remove(&it.id)?;
+        n += 1;
+    }
+    Ok((n, bytes))
 }
 
 #[cfg(test)]
@@ -356,6 +348,22 @@ mod tests {
             assert!(bytes >= 10);
             assert!(list().unwrap().is_empty());
             assert!(paths::trash_root().unwrap().is_dir(), "the Trash folder itself stays");
+            assert!(paths::profile_data_dir(APP, "keep").unwrap().is_dir(), "a live profile must survive");
+        })
+    }
+
+    #[test]
+    fn remove_takes_one_entry_and_leaves_the_rest() {
+        with_root(|| {
+            profile::create(APP, "keep").unwrap();
+            mk("a__b__20260101-000000", "data/x", "0123456789");
+            mk("a__c__20260101-000001", "data/x", "y");
+            for bad in ["", "..", "../Profiles", "missing"] {
+                assert!(remove(bad).is_err(), "{bad:?} must be refused");
+            }
+            assert!(remove("a__b__20260101-000000").unwrap() >= 10);
+            let left: Vec<String> = list().unwrap().into_iter().map(|i| i.id).collect();
+            assert_eq!(left, ["a__c__20260101-000001"]);
             assert!(paths::profile_data_dir(APP, "keep").unwrap().is_dir(), "a live profile must survive");
         })
     }

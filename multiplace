@@ -7,7 +7,7 @@
 # No binaries are modified. No env overrides needed. Keychain is never touched.
 set -euo pipefail
 
-VERSION="0.4.1"
+VERSION="0.5.0"
 
 # ================================================================ platform layer
 case "$(uname -s)" in
@@ -88,8 +88,8 @@ os_version() {
 # >>> profile-keychain
 # Antigravity keeps its sign-in in the login Keychain (service "gemini", account "antigravity") and
 # its agent state in ~/.gemini — both found through $HOME, neither moved by --user-data-dir. So a
-# profile gets a home of its own: links to everything in the real home except Library and .gemini,
-# plus its own login.keychain-db. Same logic as launch::own_home in the Rust core; either may
+# profile gets a home of its own: links to everything in the real home except Library and the app's
+# own entries (own_entries), plus its own login.keychain-db. Same logic as launch::own_home in the Rust core; either may
 # launch the same profile.
 #
 # macOS finds the login keychain at login.keychain-db, but securityd refuses to unlock a file of
@@ -123,22 +123,80 @@ kc_id_ok() { # $1=candidate id
 
 kc_unlock() { kc_sec "$1" "unlock-keychain -p \"$3\" \"$2\""; } # $1=home $2=keychain $3=password
 
-own_home() { # $1=profile dir → prints the home to launch with; dies (no launch) on any failure
+plain_name() { basename "$1" .app | tr 'A-Z' 'a-z' | tr -d ' _-'; } # $1=app path: "Kimi Code.app" → kimicode
+
+# The home entries that hold an app's account or sessions; --user-data-dir moves none of them.
+# Same table as adapter::OWN_HOME in the Rust core.
+own_entries() { # $1=app path → the entries, or nothing when the app needs no home of its own
+  case "$(plain_name "$1")" in
+    antigravity) [ "$PLATFORM" = darwin ] && echo ".gemini" ;;
+    qoder)       echo ".qoder .config/Qoder .config/com.qoder.app.stable" ;;
+    qoderwork)   echo ".qoderwork .qoder" ;;
+    trae)        echo ".trae .config/Trae" ;;
+    devin)       echo ".codeium .devin .devin-shared .windsurf .config/devin .local/share/devin" ;;
+    zcode)       echo ".zcode" ;;
+    githubcopilot) echo ".copilot .config/github-copilot .config/com.github.githubapp .local/share/com.github.githubapp .cache/copilot" ;;
+    opencode)    echo ".config/opencode .local/share/opencode .local/state/opencode .cache/opencode .config/ai.opencode.desktop .local/share/ai.opencode.desktop" ;;
+    kiro)        echo ".kiro .kiro-shared .aws/sso" ;;
+  esac
+  return 0
+}
+
+link_all() { # $1=to $2=from, then the names to leave out
+  local to="$1" from="$2" e n s; shift 2
+  for e in "$from"/* "$from"/.[!.]* "$from"/..?*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    n="$(basename "$e")"
+    for s in "$@"; do [ "$n" = "$s" ] && continue 2; done
+    [ -e "$to/$n" ] || [ -L "$to/$n" ] || ln -s "$e" "$to/$n"
+  done
+  return 0
+}
+
+link_home() { # $1=home $2=real, then the app's own entries. Same as launch::link_home.
+  local home="$1" real="$2" e d at part own="Library AppData .Trash .CFUserTextEncoding" o skip; shift 2
+  for e in "$@"; do
+    d="$e"; at=""
+    while [ "${d#*/}" != "$d" ]; do
+      part="${d%%/*}"; d="${d#*/}"
+      [ -n "$at" ] || own="$own $part"
+      at="${at:+$at/}$part"
+      [ ! -L "$home/$at" ] || rm "$home/$at"
+      mkdir -p "$home/$at" || die "cannot create $home/$at"
+      skip=""
+      for o in "$@"; do case "$o" in "$at"/*) o="${o#"$at"/}"; skip="$skip ${o%%/*}" ;; esac; done
+      # shellcheck disable=SC2086
+      link_all "$home/$at" "$real/$at" $skip
+    done
+    [ -n "$at" ] || own="$own $e"
+    [ ! -L "$home/$e" ] || rm "$home/$e"
+    mkdir -p "$home/$e" || die "cannot create $home/$e"
+  done
+  # shellcheck disable=SC2086
+  link_all "$home" "$real" $own
+}
+
+plain_home() { # $1=profile dir, then the entries → the home to launch with on Linux: links, no keychain
+  local home="$1/home"; shift
+  [ "$home" != "$HOME" ] || die "profile home would be the real home"
+  [ ! -L "$home" ] || die "$home must be a real folder, not a link"
+  mkdir -p "$home" && chmod 700 "$home" || die "cannot create $home"
+  link_home "$home" "$HOME" "$@"
+  printf '%s' "$home"
+}
+
+own_home() { # $1=profile dir, then the app's own entries → prints the home to launch with; dies (no launch) on any failure
   local home="$1/home" real="$HOME" e n kc id="" pw opened=0 aside d login
   local rkc="$HOME/Library/Keychains/login.keychain-db" svc="$PROFILE_KC_SERVICE" nl=$'\n'
   [ "$home" != "$real" ] || die "profile home would be the real home"
   case "$home$real$svc" in *'"'*|*'\'*|*"$nl"*) die "a path has a quote, backslash or line break; cannot prepare the profile keychain" ;; esac
-  for d in "$home" "$home/Library" "$home/Library/Keychains" "$home/.gemini"; do
+  for d in "$home" "$home/Library" "$home/Library/Keychains"; do
     [ ! -L "$d" ] || die "$d must be a real folder, not a link"
     mkdir -p "$d" || die "cannot create $d"
   done
   chmod 700 "$home" "$home/Library/Keychains" || die "cannot restrict $home"
-  for e in "$real"/* "$real"/.[!.]* "$real"/..?*; do
-    [ -e "$e" ] || [ -L "$e" ] || continue
-    n="$(basename "$e")"
-    case "$n" in Library|.gemini|.Trash|.CFUserTextEncoding) continue ;; esac
-    [ -e "$home/$n" ] || [ -L "$home/$n" ] || ln -s "$e" "$home/$n"
-  done
+  shift
+  link_home "$home" "$real" "$@"
   kc="$home/Library/Keychains/$PROFILE_KC_FILE"; login="$home/Library/Keychains/login.keychain-db"
   [ ! -L "$kc" ] || die "the profile keychain is a link"
   if [ ! -e "$kc" ] && [ -L "$login" ]; then # the real file had another name up to 0.4.0
@@ -222,6 +280,35 @@ data_flags() { # $1=adapter $2=data dir → one flag per line: how this app fami
   esac
 }
 
+program_of() { # $1=app path → the app that really runs. Same as adapter::program in the Rust core.
+  # The Hermes in /Applications may be only the installer of the one it built in ~/.hermes.
+  if [ "$(basename "$1")" = Hermes-Setup ] ||
+     { [ "$(basename "$1")" = Hermes.app ] &&
+       [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null)" = com.nousresearch.hermes.setup ]; }; then
+    local r="$HOME/.hermes/hermes-agent/apps/desktop/release" b
+    for b in mac-arm64/Hermes.app mac/Hermes.app linux-unpacked/hermes linux-unpacked/Hermes linux-arm64-unpacked/hermes linux-arm64-unpacked/Hermes; do
+      [ -e "$r/$b" ] && { printf '%s' "$r/$b"; return 0; }
+    done
+    die "Hermes is not set up yet: open it once and let it finish installing"
+  fi
+  printf '%s' "$1"
+}
+
+fnv1a() { # 64-bit FNV-1a of the bytes of $1, 16 hex digits (launch::short_link)
+  local h=$((0xcbf29ce484222325)) b
+  for b in $(printf %s "$1" | od -An -v -tu1); do h=$(( (h ^ b) * 0x100000001b3 )); done
+  printf '%016x' "$h"
+}
+
+opencode_port() { # $1=home $2=data dir → its service's own port. Same as launch::opencode_port, which says why.
+  local f="$1/.config/opencode/service.json" port h old=""
+  h="$(fnv1a "$2")"; port=$((20000 + 16#${h:8} % 8000))
+  mkdir -p "$1/.config/opencode"
+  # the rest of the file (the service's password) stays as it is
+  [ ! -f "$f" ] || old="$(tr -d '\n' < "$f" | sed -E 's/"port" *: *[0-9]+ *,?//; s/^ *\{//; s/\} *$//; s/^[ ,]+//; s/[ ,]+$//')"
+  ( umask 077; printf '{"port":%s%s}\n' "$port" "${old:+,$old}" > "$f.new" ) && mv "$f.new" "$f" || die "cannot write $f"
+}
+
 plat_launch() { # $1=app path  $2=data dir  $3=adapter  then extra flags + passthrough args
   local app="$1" data="$2" adapter="$3"; shift 3
   local flags=() f
@@ -233,16 +320,51 @@ plat_launch() { # $1=app path  $2=data dir  $3=adapter  then extra flags + passt
     mkdir -p "$data/codex-home" && chmod 700 "$data/codex-home"
     cx=(--env "CODEX_ELECTRON_USER_DATA_PATH=$data" --env "CODEX_HOME=$data/codex-home")
   fi
+  # Apps that let the environment name their folder. Same table as adapter::ENV_HOME in the Rust core.
+  local eh=""
+  case "$(plain_name "$app")" in
+    kimicode) eh="$data/kimi-home"; cx=(--env "KIMI_CODE_HOME=$eh") ;;
+    zcode)    cx=(--env "ZCODE_DESKTOP_USER_DATA_DIR=$data") ;;
+    factory)  eh="$data/factory-home"; cx=(--env "FACTORY_HOME_OVERRIDE=$eh" --env "FACTORY_DISABLE_KEYRING=1") ;;
+    goose)    eh="$data/goose-home"; cx=(--env "GOOSE_PATH_ROOT=$eh" --env "GOOSE_DISABLE_KEYRING=true") ;;
+  esac
+  if [ -n "$eh" ]; then mkdir -p "$eh" && chmod 700 "$eh"; fi
+  # DeepSeek Harness keeps its sign-in and sessions in DSH_HOME: launch::dsh_home in the Rust core.
+  case "$(plain_name "$app")" in deepseekharness)
+    mkdir -p "$data/dsh-home" && chmod 700 "$data/dsh-home"
+    cx=(--env "DSH_HOME=$data/dsh-home") ;;
+  cursor|grokbuild)
+    # Grok Build's helper keeps the agents' sessions in this folder: launch::grok_home in the Rust
+    # core, which also says why it gets a short link and how the link is named (FNV-1a of the path).
+    local gh="$data/grok-home" gl
+    mkdir -p "$gh" "$HOME/.multiplace" && chmod 700 "$gh" "$HOME/.multiplace"
+    gl="$HOME/.multiplace/$(fnv1a "$gh")"
+    if [ -e "$gl" ] && [ ! -L "$gl" ]; then die "$gl is in the way"; fi
+    [ "$(readlink "$gl" 2>/dev/null)" = "$gh" ] || { rm -f "$gl"; ln -s "$gh" "$gl"; }
+    cx=(--env "MOLTEN_GLASS_DAEMON_DIR=$gl") ;;
+  hermes|hermessetup)
+    # Hermes keeps its sign-ins in HERMES_HOME: launch::hermes_env in the Rust core.
+    local hr="$HOME/.hermes/hermes-agent"
+    app="$(program_of "$app")" || exit 1
+    mkdir -p "$data/hermes-home" && chmod 700 "$data/hermes-home"
+    cx=(--env "HERMES_HOME=$data/hermes-home" --env "HERMES_DESKTOP_USER_DATA_DIR=$data")
+    [ -d "$hr" ] && cx+=(--env "HERMES_DESKTOP_HERMES_ROOT=$hr") ;;
+  esac
+  [ "$(plain_name "$app")" != opencode ] || opencode_port "$OWN_HOME" "$data"
   if [ "$PLATFORM" = darwin ]; then
     # open -n forces a new instance; --args passes flags to the app
     if [ -n "${OWN_HOME:-}" ]; then
-      open -n "$app" --env "HOME=$OWN_HOME" --args "${flags[@]}" "$@"
+      # Foundation does not follow HOME (adapter::moves_library)
+      [ "$(plain_name "$app")" = antigravity ] || cx+=(--env "CFFIXED_USER_HOME=$OWN_HOME")
+      open -n "$app" --env "HOME=$OWN_HOME" ${cx[@]+"${cx[@]}"} --args "${flags[@]}" "$@"
     else
       open -n "$app" ${cx[@]+"${cx[@]}"} --args "${flags[@]}" "$@"
     fi
   else
     # Linux: a separate data dir → separate singleton lock → new instance
-    local bin; bin="$(app_exec "$app")"
+    local bin e; bin="$(app_exec "$app")"
+    for e in ${cx[@]+"${cx[@]}"}; do [ "$e" = --env ] || export "${e?}"; done
+    [ -z "${OWN_HOME:-}" ] || export HOME="$OWN_HOME"
     setsid "$bin" "${flags[@]}" "$@" >/dev/null 2>&1 < /dev/null &
   fi
 }
@@ -262,6 +384,8 @@ notion|/Applications/Notion.app|Notion|electron|supported|
 notion-calendar|/Applications/Notion Calendar.app|Notion Calendar|electron|supported|
 github|/Applications/GitHub Desktop.app|GitHub Desktop|electron|supported|
 vscode|/Applications/Visual Studio Code.app|Visual Studio Code|vscode|supported|
+deepseek-harness|/Applications/DeepSeek Harness.app|DeepSeek Harness|electron|supported|
+hermes|/Applications/Hermes.app|Hermes|electron|supported|
 antigravity|/Applications/Antigravity.app|Antigravity|electron|supported|
 antigravity-ide|/Applications/Antigravity IDE.app|Antigravity IDE|vscode|supported|
 openmtp|/Applications/OpenMTP.app|OpenMTP|electron|supported|
@@ -314,6 +438,17 @@ require_app() { # $1=key → echoes app path
 
 profile_dir() { printf '%s/%s/%s' "$PROFILES" "$1" "$2"; }
 
+renamed_main() { # $1=profile dir → the main process of an app that renamed itself, which wipes the
+  # arguments that name the profile (ZCode). Its children keep theirs: proc::sweep in the Rust core.
+  ps -eo pid,ppid,args 2>/dev/null | awk -v d="$1" '
+    BEGIN { n = "--user-data-dir=" d }
+    { a = $0; sub(/^ *[0-9]+ +[0-9]+ +/, "", a); args[$1] = a
+      i = index(a, n); nxt = i ? substr(a, i + length(n), 1) : "x"
+      if (i && (nxt == "" || nxt == " ")) { own[$1] = 1; if (index(a, "--type=")) up[$1] = $2 } }
+    END { for (c in up) { p = up[c]; w = args[p]; sub(/ .*/, "", w); sub(/.*\//, "", w)
+            if (p > 1 && !own[p] && length(w) > 2 && index(args[c], w)) { print p; exit } } }'
+}
+
 running_pids() { # $1=profile dir → pids of ANY process bound to THIS profile
   # Must match the flag value EXACTLY. A plain substring match makes a profile named "work" match
   # the live process of "work2" (…/work is a prefix of …/work2/data), so `list` reported stopped
@@ -332,13 +467,33 @@ running_pids() { # $1=profile dir → pids of ANY process bound to THIS profile
         }
       }
     }'
+  renamed_main "$1"
+  # Chromium's crash reporter, which QoderWork leaves behind (proc::is_crash_handler)
+  ps -eo pid,args 2>/dev/null | awk -v d="$1/Crashpad" '
+    BEGIN { n = "--database=" d }
+    { i = index($0, n); if (i) { x = substr($0, i + length(n), 1); if (x == "" || x == " ") print $1 } }'
+  # a program that lives in the profile's own folder, as OpenCode's service does (proc::lives_in)
+  ps -eo pid,args 2>/dev/null | awk -v d="${1%/data}/" '{ a = $0; sub(/^ *[0-9]+ +/, "", a); if (index(a, d) == 1) print $1 }'
+  # Hermes's background program names the profile only in its environment, and outlives the window by
+  # some seconds while still writing there (proc::homes_at in the Rust core). Its pid file says who it is.
+  # Grok Build's helper does the same, and stays until it is asked to quit.
+  local f p n
+  for n in hermes-home/gateway.pid:hermes grok-home/daemon.json:grok-agents; do
+    f="$1/${n%%:*}"
+    [ -f "$f" ] || continue
+    p="$(sed -nE 's/.*"pid": *([0-9]+).*/\1/p' "$f" 2>/dev/null | head -1)"
+    if [ -n "$p" ] && ps -o args= -p "$p" 2>/dev/null | grep -q "${n##*:}"; then printf '%s\n' "$p"; fi
+  done
 }
 
 main_pid() { # $1=app path $2=profile dir → pid of the main process only
-  local exe; exe="$(app_exec "$1")"
+  local exe pid; exe="$(program_of "$1")" || return 0
+  exe="$(app_exec "$exe")"
   # the main process is the one whose FIRST argument is the profile switch (helpers carry it later)
-  ps -eo pid,args 2>/dev/null | grep -F -e "$exe --user-data-dir=$2" -e "$exe -profile $2" -e "$exe -many -workdir $2/" \
-    | grep -v grep | awk '{print $1}' | head -1
+  pid="$(ps -eo pid,args 2>/dev/null | grep -F -e "$exe --user-data-dir=$2" -e "$exe -profile $2" -e "$exe -many -workdir $2/" \
+    | grep -v grep | awk '{print $1}' | head -1)"
+  [ -n "$pid" ] || pid="$(renamed_main "$2")"
+  printf '%s' "$pid"
 }
 
 is_running() { [ -n "$(running_pids "$1")" ]; }
@@ -1237,6 +1392,13 @@ cmd_apps() {
 }
 
 # --- app discovery / scan ----------------------------------------------------
+signs_in() { # $1=app path → 0 for apps people sign in to, whatever they left here. adapter::signs_in in the Rust core.
+  case "$(plain_name "$1")" in
+    kiro|kimicode|zcode|qoder|qoderwork|trae|factory|devin|windsurf|deepseekharness|grokbuild|cursor|githubcopilot|opencode) return 0 ;;
+  esac
+  return 1
+}
+
 scan_darwin() {
   local app base display key runtime pc sb
   local added=0 native=0 sandboxed=0 known=0 nologin=0
@@ -1252,6 +1414,8 @@ scan_darwin() {
       else
         pc="$(/usr/libexec/PlistBuddy -c 'Print :NSPrincipalClass' "$app/Contents/Info.plist" 2>/dev/null || true)"
         [ "$pc" = "BrowserCrApplication" ] && runtime="chromium"
+        # native, but a home of their own separates them (adapter::NATIVE)
+        case "$(plain_name "$app")" in githubcopilot|opencode) runtime="own home" ;; esac
       fi
       [ -z "$runtime" ] && { native=$((native+1)); continue; }
       sb="$(codesign -d --entitlements :- "$app" 2>/dev/null | plutil -extract 'com\.apple\.security\.app-sandbox' raw -o - - 2>/dev/null || true)"
@@ -1259,7 +1423,7 @@ scan_darwin() {
       # A profile is only worth having for an app people sign in to. One that has been used here
       # and left no session behind (no cookies, no web storage) is skipped; a never-opened app
       # has nothing to judge by, so it stays.
-      if [ -d "$AS_DIR/$(basename "$app" .app)" ] && [ "$(session_evidence "$app" 2>/dev/null || echo none)" = none ]; then
+      if ! signs_in "$app" && [ -d "$AS_DIR/$(basename "$app" .app)" ] && [ "$(session_evidence "$app" 2>/dev/null || echo none)" = none ]; then
         nologin=$((nologin+1)); continue
       fi
       base="$(basename "$app" .app)"; display="$base"
@@ -1273,7 +1437,7 @@ scan_darwin() {
   done
   info ""
   info "scan done: $added added, $known known, $native native (no lever), $sandboxed sandboxed, $nologin without a login"
-  [ "$added" -gt 0 ] && info "verify with:  multiplace probe <key>"
+  [ "$added" -eq 0 ] || info "verify with:  multiplace probe <key>"
 }
 
 scan_linux() {
@@ -1342,7 +1506,12 @@ cmd_launch() {
   fi
   mkdir -p "$dir/data"
   OWN_HOME=""
-  if [ "$PLATFORM" = darwin ] && [ "$key" = antigravity ]; then OWN_HOME="$(own_home "$dir")" || exit 1; fi
+  local own; own="$(own_entries "$app")"
+  if [ -n "$own" ]; then
+    # shellcheck disable=SC2086
+    if [ "$PLATFORM" = darwin ]; then OWN_HOME="$(own_home "$dir" $own)" || exit 1
+    else OWN_HOME="$(plain_home "$dir" $own)" || exit 1; fi
+  fi
   # EQUALS form for --user-data-dir; ${extra[@]+…} guards macOS bash 3.2 + set -u
   plat_launch "$app" "$dir/data" "$adapter" ${extra[@]+"${extra[@]}"} "$@"
   date +%s > "$dir/.last-launch" 2>/dev/null || true
@@ -1382,8 +1551,20 @@ cmd_stop() {
   local pid
   pid="$(main_pid "$app" "$dir/data")"; [ -z "$pid" ] && pid="$(main_pid "$app" "$dir")"
   [ -n "$pid" ] || die "no running instance for $key/$name"
-  kill -TERM "$pid"
-  info "sent quit to $key/$name (pid $pid)"
+  # Ask and wait, as proc::quit_and_wait does: an app that is still starting drops the first request,
+  # and some leave a helper behind, which is asked once the app itself is gone. Never by force.
+  local i=0 p
+  while [ $i -lt 75 ]; do
+    if [ $((i % 8)) = 0 ]; then
+      p="$(main_pid "$app" "$dir/data")"; [ -n "$p" ] || p="$(main_pid "$app" "$dir")"
+      [ -n "$p" ] || p="$(running_pids "$dir/data"; running_pids "$dir")"
+      # shellcheck disable=SC2086
+      [ -z "$p" ] || kill -TERM $p 2>/dev/null || true
+    fi
+    if ! is_running "$dir/data" && ! is_running "$dir"; then info "stopped $key/$name"; return 0; fi
+    sleep 0.4; i=$((i + 1))
+  done
+  die "$key/$name did not quit yet: it may be asking something in its window"
 }
 
 cmd_clone() {

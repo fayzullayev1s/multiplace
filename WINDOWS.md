@@ -1,11 +1,10 @@
 # MultiPlace on Windows
 
-> **It has now been run, and it does not work.** On 2026-09-01 `multiplace.ps1` was executed on a real
-> Windows 11 machine for the first time. It does not even parse: PowerShell fails at line 186 with
-> *"The '<' operator is reserved for future use"* on `Die "usage: multiplace rename <app> <old> <new>"`,
-> and reports further errors after it. **No command in this file has ever run.** Use the Rust
-> `multiplace.exe` instead — that one is tested. The rest of this document describes what was intended,
-> not what works.
+> **Tested on Windows 11 (2026-12-20, MultiPlace 0.5.0).** `multiplace.ps1` now parses and runs in the
+> PowerShell that comes with Windows (5.1). Tried there: `help`, `doctor`, `apps`, `scan`, `new`, `list`,
+> `launch` (a profile folder with a space in its path), `stop`, `clone`, `rename` and `trash list`.
+> The commands not in that list, and the defects in the table below, were not checked. For daily use the
+> desktop app (`MultiPlace.exe`) is the tested way.
 
 ## There is no build step
 
@@ -55,11 +54,10 @@ released until that is fixed and actually verified.
 
 ## Known defects in the current script
 
-These are real and unfixed — read before trusting it:
+These are real and unfixed — read before trusting it. (`stop` no longer kills: since 0.5.0 it asks the app to close the way Windows does at sign-out.)
 
 | Defect | Consequence |
 |---|---|
-| `stop` uses `Stop-Process` | A hard kill. Electron/Chromium never flushes its databases, so a profile can be corrupted. Close the app normally instead. |
 | `trash purge` has no containment check | It runs `Remove-Item -Recurse -Force` without verifying the path is inside MultiPlace's own folder. The bash version has that guard; this does not. |
 | Profile names reject spaces and `_` | `"Work Account"` is valid on macOS and refused here. |
 | `registry.local` uses `;` | macOS/Linux writes `|`. The two files are mutually unreadable — do not copy one between machines. |

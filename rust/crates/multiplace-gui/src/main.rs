@@ -13,6 +13,7 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
+mod mcp;
 mod tray;
 
 #[derive(Serialize)]
@@ -94,59 +95,9 @@ fn detect_apps() -> Vec<AppDto> {
                 }
             }
         }
-    } else if cfg!(target_os = "windows") {
-        // browsers first: they sit under an Application\ subdirectory and never match the
-        // <Name>\<Name>.exe pattern that per-user Electron installs use
-        for (label, rel) in [
-            ("Microsoft Edge", r"Microsoft\Edge\Application\msedge.exe"),
-            ("Google Chrome", r"Google\Chrome\Application\chrome.exe"),
-            ("Brave", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
-        ] {
-            for var in ["ProgramFiles(x86)", "ProgramFiles"] {
-                if let Ok(b) = std::env::var(var) {
-                    push(label.to_string(), PathBuf::from(b).join(rel));
-                }
-            }
-        }
-        // The two non-Chromium families, at their usual install paths.
-        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
-            if let Ok(b) = std::env::var(var) {
-                push("Firefox".to_string(), PathBuf::from(b).join(r"Mozilla Firefox\firefox.exe"));
-            }
-        }
-        if let Ok(b) = std::env::var("APPDATA") {
-            push("Telegram Desktop".to_string(), PathBuf::from(b).join(r"Telegram Desktop\Telegram.exe"));
-        }
-        for var in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"] {
-            let Ok(base) = std::env::var(var) else { continue };
-            for sub in ["Programs", ""] {
-                let root = PathBuf::from(&base).join(sub);
-                let Ok(rd) = std::fs::read_dir(&root) else { continue };
-                for e in rd.flatten() {
-                    let dir = e.path();
-                    if !dir.is_dir() {
-                        continue;
-                    }
-                    let Some(nm) = dir.file_name().and_then(|s| s.to_str()) else { continue };
-                    let exe = dir.join(format!("{nm}.exe"));
-                    if exe.exists() {
-                        push(nm.to_string(), exe);
-                    }
-                }
-            }
-        }
     } else {
-        for c in [
-            "/usr/bin/google-chrome",
-            "/usr/bin/chromium",
-            "/usr/bin/chromium-browser",
-            "/usr/bin/firefox",
-            "/usr/bin/telegram-desktop",
-        ] {
-            let p = PathBuf::from(c);
-            if let Some(nm) = p.file_name().and_then(|s| s.to_str()) {
-                push(nm.to_string(), p.clone());
-            }
+        for (name, path) in multiplace_core::installed::apps() {
+            push(name, path);
         }
     }
     out.sort_by_key(|a| a.name.to_lowercase());
@@ -625,11 +576,11 @@ fn trash_restore(id: String) -> Result<String, String> {
 }
 
 #[tauri::command(async)]
-fn trash_reveal(id: String) -> Result<(), String> {
-    trash::reveal(&id).map_err(|e| e.to_string())
+fn trash_delete(id: String) -> Result<String, String> {
+    trash::remove(&id).map(human).map_err(|e| e.to_string())
 }
 
-/// The only permanent deletion in the app, and only from an explicit, confirmed click.
+/// This and `trash_delete` are the only permanent deletions, each from an explicit, confirmed click.
 #[tauri::command(async)]
 fn trash_empty() -> Result<String, String> {
     let (n, bytes) = trash::empty().map_err(|e| e.to_string())?;
@@ -734,18 +685,25 @@ fn prefs_file() -> Result<std::path::PathBuf, String> {
     multiplace_core::paths::root().map(|r| r.join("ui.json")).map_err(|e| e.to_string())
 }
 
-#[tauri::command(async)]
-fn shared_prefs() -> Option<serde_json::Value> {
+fn read_prefs() -> Option<serde_json::Value> {
     serde_json::from_slice(&std::fs::read(prefs_file().ok()?).ok()?).ok()
 }
 
 #[tauri::command(async)]
-fn set_shared_prefs(lang: String, theme: String) -> Result<(), String> {
+fn shared_prefs(app: tauri::AppHandle) -> Option<serde_json::Value> {
+    tray::relabel(&app);
+    read_prefs()
+}
+
+#[tauri::command(async)]
+fn set_shared_prefs(app: tauri::AppHandle, lang: String, theme: String) -> Result<(), String> {
     let f = prefs_file()?;
     if let Some(d) = f.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    std::fs::write(f, serde_json::json!({ "lang": lang, "theme": theme }).to_string()).map_err(|e| e.to_string())
+    std::fs::write(f, serde_json::json!({ "lang": lang, "theme": theme }).to_string()).map_err(|e| e.to_string())?;
+    tray::relabel(&app);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -754,6 +712,10 @@ fn app_version(app: tauri::AppHandle) -> String {
 }
 
 fn main() {
+    // an AI app starts this same program as its MCP server: no window then
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return mcp::serve();
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -761,6 +723,9 @@ fn main() {
         .manage(UpdateState::default())
         .setup(|app| {
             watch_for_updates(app.handle().clone());
+            if !tray::is_menu_bar_app(app.handle()) {
+                mcp::window_is_here();
+            }
             // A desktop without a tray (some Linux ones) still gets its window.
             if cfg!(not(target_os = "macos")) || tray::is_menu_bar_app(app.handle()) {
                 if let Err(e) = tray::setup(app.handle()) {
@@ -811,7 +776,7 @@ fn main() {
             trash_list,
             trash_count,
             trash_restore,
-            trash_reveal,
+            trash_delete,
             trash_empty,
             list_app_data,
             app_data_size,
@@ -829,6 +794,8 @@ fn main() {
             tray::hold_panel,
             tray::open_main,
             tray::quit_app,
+            mcp::ai_activity,
+            mcp::mcp_command,
         ]);
     builder
         .build(tauri::generate_context!())

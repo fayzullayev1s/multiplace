@@ -10,11 +10,14 @@ pub mod batch;
 pub mod chats;
 pub mod error;
 pub mod icons;
+pub mod installed;
 pub mod launch;
 pub mod paths;
 pub mod proc;
 pub mod profile;
 pub mod trash;
+#[cfg(windows)]
+mod winquit;
 
 pub use error::Error;
 

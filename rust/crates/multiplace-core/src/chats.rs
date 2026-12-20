@@ -11,6 +11,15 @@
 //!  * Antigravity 2.40: `conversations/<id>.db` (older: `.pb`), `brain/<id>/`,
 //!    `annotations/<id>.pbtxt`, and an index, `agyhub_summaries_proto.pb`, without which a chat is
 //!    not listed. `conversation_summaries.db` is rebuilt from that index.
+//!  * Grok Build 3.35.4: `sessions/<id>/` (`meta.json`, `session.sqlite`) in its helper's folder, and
+//!    the plain transcript in `projects/<folder>/agent-transcripts/<id>/`. Its lists are built from
+//!    those when it starts (seen 2026-12-19: a copied session is listed within seconds).
+//!  * DeepSeek Harness 0.3.0: `sessions/<folder>/<id>/`, a summary in `storages/session_projcache`,
+//!    and the list itself in `storages/workspace.json`, without which a session is not shown.
+//!  * Hermes 1.0.6: one database for all. Its own export and import do the work, through its own
+//!    Python (`hermes_sessions.py`).
+//!  * OpenCode 2.6.4: one database in the profile's home. The export and import of the program that
+//!    comes inside the app do the work (2026-12-20: the copy went on with its conversation).
 //!
 //! The source is only ever read. The destination app must be closed: it rewrites its index on exit.
 use crate::{launch, paths, proc, Error};
@@ -24,6 +33,10 @@ use std::path::{Path, PathBuf};
 enum Store {
     Codex,
     Antigravity,
+    Grok,
+    Dsh,
+    Hermes,
+    OpenCode,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -49,6 +62,10 @@ fn store_of(app: &str) -> Option<Store> {
     match app.to_lowercase().as_str() {
         "chatgpt" | "codex" => Some(Store::Codex),
         "antigravity" => Some(Store::Antigravity),
+        "grok build" | "cursor" => Some(Store::Grok),
+        "deepseek harness" => Some(Store::Dsh),
+        "hermes" => Some(Store::Hermes),
+        "opencode" => Some(Store::OpenCode),
         _ => None,
     }
 }
@@ -61,10 +78,18 @@ pub fn supported(app: &str) -> bool {
 /// Where a profile keeps its chats. "main" is the app as installed, outside MultiPlace.
 fn place(store: Store, app: &str, profile: &str) -> Result<PathBuf, Error> {
     if profile == "main" {
+        if store == Store::Hermes {
+            // beside its checkout: `~/.hermes`, on Windows `%LOCALAPPDATA%\hermes`
+            return Ok(hermes_code()?.parent().ok_or(Error::NoHome)?.to_path_buf());
+        }
         let home = directories::BaseDirs::new().ok_or(Error::NoHome)?.home_dir().to_path_buf();
         return Ok(home.join(match store {
             Store::Codex => ".codex",
             Store::Antigravity => ".gemini",
+            Store::Grok => ".grok/agent-host-daemon",
+            Store::Dsh => ".dsh",
+            Store::Hermes => unreachable!("answered above"),
+            Store::OpenCode => "", // the home folder itself
         }));
     }
     paths::validate_name(profile)?;
@@ -75,6 +100,10 @@ fn place(store: Store, app: &str, profile: &str) -> Result<PathBuf, Error> {
     Ok(match store {
         Store::Codex => data.join(launch::CODEX_HOME_DIR),
         Store::Antigravity => data.parent().ok_or(Error::NoHome)?.join("home/.gemini"),
+        Store::Grok => data.join(launch::GROK_HOME_DIR),
+        Store::Dsh => data.join(launch::DSH_HOME_DIR),
+        Store::Hermes => data.join(launch::HERMES_HOME_DIR),
+        Store::OpenCode => data.parent().ok_or(Error::NoHome)?.join("home"),
     })
 }
 
@@ -84,6 +113,10 @@ pub fn list(app: &str, profile: &str) -> Result<Vec<Chat>, Error> {
     let mut v = match store {
         Store::Codex => codex_list(&at)?,
         Store::Antigravity => ag_list(&at)?,
+        Store::Grok => grok_list(&at)?,
+        Store::Dsh => dsh_list(&at)?,
+        Store::Hermes => hermes_list(&at)?,
+        Store::OpenCode => oc_list(&at)?,
     };
     v.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.id.cmp(&b.id)));
     Ok(v)
@@ -101,7 +134,7 @@ pub fn copy(app: &str, from: &str, to: &str, ids: &[String]) -> Result<Copied, E
             return Err(Error::Running(app.into()));
         }
     } else {
-        let s = proc::sweep(&paths::profile_data_dir(app, to)?);
+        let s = proc::settle(&paths::profile_data_dir(app, to)?);
         if s.is_running() {
             return Err(Error::Running(to.into()));
         }
@@ -124,6 +157,10 @@ pub fn copy(app: &str, from: &str, to: &str, ids: &[String]) -> Result<Copied, E
             Ok(done)
         }
         Store::Antigravity => ag_copy(&src, &dst, ids),
+        Store::Grok => grok_copy(&src, &dst, ids),
+        Store::Dsh => dsh_copy(&src, &dst, ids),
+        Store::Hermes => hermes_copy(&src, &dst, ids),
+        Store::OpenCode => oc_copy(&oc_engine(&bundle.ok_or_else(|| Error::AppNotFound(app.into()))?)?, &src, &dst, ids),
     }
 }
 
@@ -205,6 +242,21 @@ fn open_ro(p: &Path) -> Result<Connection, Error> {
     let c = Connection::open_with_flags(p, flags)?;
     c.busy_timeout(std::time::Duration::from_secs(5))?;
     Ok(c)
+}
+
+/// Copy one database as a whole, also while the source app is writing to it.
+fn copy_db(db: &Path, new: &Path) -> Result<(), Error> {
+    let tmp = part(new);
+    let _ = std::fs::remove_file(&tmp); // ours, from a copy that was cut short
+    let quiet = !pending(db);
+    open_ro(db)?.execute("vacuum into ?1", [tmp.to_string_lossy()])?;
+    if quiet && pending(db) {
+        // the app began writing while we read: take it again, the careful way
+        std::fs::remove_file(&tmp)?;
+        open_ro(db)?.execute("vacuum into ?1", [tmp.to_string_lossy()])?;
+    }
+    std::fs::rename(&tmp, new)?;
+    Ok(())
 }
 
 /// One line, short enough for a row.
@@ -582,17 +634,7 @@ fn ag_copy(src: &Path, dst: &Path, ids: &[String]) -> Result<Copied, Error> {
             let new = to.join(format!("conversations/{g}.db"));
             std::fs::create_dir_all(to.join("conversations"))?;
             if db.is_file() && !new.exists() {
-                let tmp = part(&new);
-                let _ = std::fs::remove_file(&tmp); // ours, from a copy that was cut short
-                // takes a consistent picture even while the source app is writing
-                let quiet = !pending(&db);
-                open_ro(&db)?.execute("vacuum into ?1", [tmp.to_string_lossy()])?;
-                if quiet && pending(&db) {
-                    // the app began writing while we read: take it again, the careful way
-                    std::fs::remove_file(&tmp)?;
-                    open_ro(&db)?.execute("vacuum into ?1", [tmp.to_string_lossy()])?;
-                }
-                std::fs::rename(&tmp, &new)?;
+                copy_db(&db, &new)?;
             }
             for f in [format!("conversations/{g}.pb"), format!("annotations/{g}.pbtxt")] {
                 if from.join(&f).is_file() {
@@ -640,6 +682,346 @@ fn ag_project(src: &Path, dst: &Path, id: &str) -> Result<(), Error> {
     std::fs::create_dir_all(dst.join("config/projects"))?;
     std::fs::write(&to, serde_json::to_vec_pretty(&v).map_err(std::io::Error::from)?)?;
     Ok(())
+}
+
+/* ------------------------------------------------------------------ Grok Build */
+
+fn grok_list(root: &Path) -> Result<Vec<Chat>, Error> {
+    let Ok(rd) = std::fs::read_dir(root.join("sessions")) else { return Ok(Vec::new()) };
+    Ok(rd
+        .flatten()
+        .filter_map(|e| {
+            let id = e.file_name().to_str().filter(|n| is_uuid(n))?.to_string();
+            let m: serde_json::Value = serde_json::from_slice(&std::fs::read(e.path().join("meta.json")).ok()?).ok()?;
+            e.path().join("session.sqlite").is_file().then(|| Chat {
+                id,
+                title: line(m["title"].as_str().unwrap_or("")),
+                updated: m["updatedAtMs"].as_i64().unwrap_or(0) / 1000,
+                folder: m["workspacePaths"][0].as_str().unwrap_or("").to_string(),
+                archived: m["isArchived"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect())
+}
+
+fn grok_copy(src: &Path, dst: &Path, ids: &[String]) -> Result<Copied, Error> {
+    let mut done = Copied::default();
+    for id in ids {
+        let (from, to) = (src.join("sessions").join(id), dst.join("sessions").join(id));
+        if !is_uuid(id) || !from.join("session.sqlite").is_file() {
+            return Err(Error::NoProfile(id.clone()));
+        }
+        if to.exists() {
+            done.skipped += 1;
+            continue;
+        }
+        private_dir(&dst.join("sessions"))?;
+        // put together under a name that is no session's, so half a session is never listed
+        let tmp = part(&to);
+        let _ = std::fs::remove_dir_all(&tmp); // ours, from a copy that was cut short
+        private_dir(&tmp)?;
+        for e in std::fs::read_dir(&from)?.flatten() {
+            let (t, name) = (e.file_type()?, e.file_name());
+            if t.is_dir() {
+                copy_tree(&e.path(), &tmp.join(&name))?;
+            } else if t.is_file() && !name.to_string_lossy().starts_with("session.sqlite") {
+                copy_file(&e.path(), &tmp.join(&name))?;
+            }
+        }
+        copy_db(&from.join("session.sqlite"), &tmp.join("session.sqlite"))?;
+        for p in std::fs::read_dir(src.join("projects")).into_iter().flatten().flatten() {
+            let rel = Path::new("projects").join(p.file_name()).join("agent-transcripts").join(id);
+            if src.join(&rel).is_dir() {
+                copy_tree(&src.join(&rel), &dst.join(&rel))?;
+            }
+        }
+        std::fs::rename(&tmp, &to)?;
+        done.copied += 1;
+    }
+    Ok(done)
+}
+
+/* ------------------------------------------------------------------ DeepSeek Harness */
+
+const DSH_LIST: &str = "storages/workspace.json";
+
+fn dsh_id(s: &str) -> bool {
+    s.strip_prefix("session-").is_some_and(is_uuid)
+}
+
+fn read_json(p: &Path) -> Result<serde_json::Value, Error> {
+    Ok(serde_json::from_slice(&std::fs::read(p)?).map_err(std::io::Error::from)?)
+}
+
+/// The folder of one session, relative to the app's own.
+fn dsh_at(home: &Path, id: &str) -> Option<PathBuf> {
+    std::fs::read_dir(home.join("sessions")).ok()?.flatten().find_map(|e| {
+        let rel = Path::new("sessions").join(e.file_name()).join(id);
+        home.join(&rel).is_dir().then_some(rel)
+    })
+}
+
+fn dsh_cache(id: &str) -> String {
+    format!("storages/session_projcache/sessions/{id}.json")
+}
+
+fn dsh_list(home: &Path) -> Result<Vec<Chat>, Error> {
+    if !home.join(DSH_LIST).is_file() {
+        return Ok(Vec::new());
+    }
+    let all = read_json(&home.join(DSH_LIST))?;
+    let archived = all["global"]["archivedSessionIds"].as_array().cloned().unwrap_or_default();
+    let mut out = Vec::new();
+    for w in all["tables"]["workspaces"].as_object().into_iter().flat_map(|m| m.values()) {
+        for id in w["sessionIds"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).filter(|i| dsh_id(i)) {
+            let Some(at) = dsh_at(home, id) else { continue };
+            let sum = read_json(&home.join(dsh_cache(id))).unwrap_or_default();
+            let row = |n: &str| sum["record"]["rows"][n]["val"].clone();
+            if row("sessionListMetadata")["blank"] == true {
+                continue; // the empty "New Session" every window keeps ready
+            }
+            let (title, first) = (row("title"), row("titleInput"));
+            let at_ms = row("sessionListMetadata")["lastPromptAt"].as_i64();
+            out.push(Chat {
+                id: id.into(),
+                title: line(title.as_str().or(first["first"]["text"].as_str()).unwrap_or("")),
+                updated: at_ms.map(|m| m / 1000).or_else(|| modified(&home.join(at))).unwrap_or(0),
+                folder: w["path"].as_str().unwrap_or("").into(),
+                archived: archived.iter().any(|a| a == id),
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn dsh_copy(src: &Path, dst: &Path, ids: &[String]) -> Result<Copied, Error> {
+    let from = read_json(&src.join(DSH_LIST))?;
+    let list = dst.join(DSH_LIST);
+    let mut to = if list.is_file() {
+        read_json(&list)?
+    } else {
+        // never opened: an empty list of the same kind, which the app then adds its own folder to
+        let mut e = from.clone();
+        e["global"] = serde_json::json!({"initialized": false, "workspaceIds": [], "archivedSessionIds": [], "pinnedSessionIds": []});
+        e["tables"] = serde_json::json!({"workspaces": {}});
+        e
+    };
+    let bad = || Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, DSH_LIST));
+    if from["unit"] != to["unit"] {
+        return Err(bad()); // written by another version of the app: adding to it would be a guess
+    }
+    let mut done = Copied::default();
+    for id in ids {
+        let home = from["tables"]["workspaces"].as_object().and_then(|m| {
+            m.iter().find(|(_, w)| w["sessionIds"].as_array().is_some_and(|s| s.iter().any(|i| i == id)))
+        });
+        let (Some((key, ws)), Some(rel), true) = (home, dsh_at(src, id), dsh_id(id)) else {
+            return Err(Error::NoProfile(id.clone()));
+        };
+        let spaces = to["tables"]["workspaces"].as_object_mut().ok_or_else(bad)?;
+        let listed = spaces.values().any(|w| w["sessionIds"].as_array().is_some_and(|s| s.iter().any(|i| i == id)));
+        if listed && dsh_at(dst, id).is_some() {
+            done.skipped += 1;
+            continue;
+        }
+        for e in std::fs::read_dir(src.join(&rel))?.flatten() {
+            let (t, new) = (e.file_type()?, dst.join(&rel).join(e.file_name()));
+            if t.is_dir() {
+                copy_tree(&e.path(), &new)?;
+            } else if t.is_file() && e.file_name() != "session.lock" {
+                copy_file(&e.path(), &new)?;
+            }
+        }
+        if src.join(dsh_cache(id)).is_file() {
+            copy_file(&src.join(dsh_cache(id)), &dst.join(dsh_cache(id)))?;
+        }
+        if !listed {
+            let same = spaces.iter().find(|(_, w)| w["path"] == ws["path"]).map(|(k, _)| k.clone());
+            let k = same.unwrap_or_else(|| key.clone());
+            let w = spaces.entry(k.clone()).or_insert_with(|| {
+                let mut w = ws.clone();
+                w["sessionIds"] = serde_json::json!([]);
+                w
+            });
+            w["sessionIds"].as_array_mut().ok_or_else(bad)?.insert(0, id.as_str().into());
+            let order = to["global"]["workspaceIds"].as_array_mut().ok_or_else(bad)?;
+            if !order.iter().any(|o| *o == k) {
+                order.push(k.into());
+            }
+        }
+        // Last, so a session is never listed before its files are there.
+        std::fs::create_dir_all(dst.join("storages"))?;
+        std::fs::write(part(&list), serde_json::to_vec_pretty(&to).map_err(std::io::Error::from)?)?;
+        std::fs::rename(part(&list), &list)?;
+        done.copied += 1;
+    }
+    Ok(done)
+}
+
+/* ------------------------------------------------------------------ Hermes */
+
+fn hermes_code() -> Result<PathBuf, Error> {
+    crate::adapter::hermes_root().ok_or_else(|| Error::AppNotFound("Hermes".into()))
+}
+
+/// Ask Hermes's own code; see `hermes_sessions.py`. `home` is the profile it runs as.
+fn hermes_ask(home: &Path, args: &[&std::ffi::OsStr]) -> Result<serde_json::Value, Error> {
+    let code = hermes_code()?;
+    let python = code.join(if cfg!(windows) { "venv/Scripts/python.exe" } else { "venv/bin/python" });
+    let mut cmd = std::process::Command::new(python);
+    cmd.arg("-c").arg(include_str!("hermes_sessions.py")).args(args);
+    cmd.current_dir(&code).env("HERMES_HOME", home).env("PYTHONPATH", &code).env("PYTHONDONTWRITEBYTECODE", "1").env("PYTHONUTF8", "1");
+    cmd.stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // no console window
+    }
+    let out = cmd.output()?;
+    if !out.status.success() {
+        let e = String::from_utf8_lossy(&out.stderr);
+        return Err(Error::LaunchFailed(format!("Hermes: {}", e.lines().last().unwrap_or("no answer"))));
+    }
+    Ok(serde_json::from_slice(&out.stdout).map_err(std::io::Error::from)?)
+}
+
+fn hermes_list(home: &Path) -> Result<Vec<Chat>, Error> {
+    if !home.join("state.db").is_file() {
+        return Ok(Vec::new());
+    }
+    let v = hermes_ask(home, &["list".as_ref(), home.as_os_str()])?;
+    let text = |c: &serde_json::Value, n: &str| c[n].as_str().unwrap_or("").to_string();
+    Ok(v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| Chat {
+            id: text(c, "id"),
+            title: line(&text(c, "title")),
+            updated: c["updated"].as_i64().unwrap_or(0),
+            folder: text(c, "folder"),
+            archived: c["archived"] == true,
+        })
+        .collect())
+}
+
+fn hermes_copy(src: &Path, dst: &Path, ids: &[String]) -> Result<Copied, Error> {
+    let mut args = vec!["copy".as_ref(), src.as_os_str(), dst.as_os_str()];
+    args.extend(ids.iter().map(std::ffi::OsStr::new));
+    let v = hermes_ask(dst, &args)?;
+    let n = |k: &str| v[k].as_u64().unwrap_or(0) as usize;
+    Ok(Copied { copied: n("copied"), skipped: n("skipped"), untitled: false })
+}
+
+/* ------------------------------------------------------------------ OpenCode */
+
+const OC_DB: &str = ".local/share/opencode/opencode.db";
+
+/// The command-line program inside the app.
+fn oc_engine(app: &Path) -> Result<PathBuf, Error> {
+    let name = if cfg!(windows) { "opencode-cli.exe" } else { "opencode-cli" };
+    let beside = app.canonicalize()?.parent().ok_or(Error::NoHome)?.to_path_buf();
+    [app.join("Contents/Resources"), beside.clone(), beside.join("resources"), beside.join("../lib/OpenCode"), beside.join("../lib/opencode")]
+        .iter()
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+        .ok_or_else(|| Error::LaunchFailed(format!("{name} is not in the app")))
+}
+
+fn oc_list(home: &Path) -> Result<Vec<Chat>, Error> {
+    let db = home.join(OC_DB);
+    if !db.is_file() {
+        return Ok(Vec::new());
+    }
+    let c = open_ro(&db)?;
+    // a session with a parent belongs to an agent that worked inside another one
+    let mut q = c.prepare("select id, coalesce(title,''), time_updated/1000, directory, time_archived is not null from session_v2 where parent_id is null")?;
+    let rows = q.query_map([], |r| {
+        Ok(Chat { id: r.get(0)?, title: line(&r.get::<_, String>(1)?), updated: r.get(2)?, folder: r.get(3)?, archived: r.get(4)? })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Run OpenCode's own program with `home` as its home, on a server of its own that ends with it.
+fn oc_run(engine: &Path, home: &Path, args: &[&std::ffi::OsStr], out: std::process::Stdio) -> Result<(), Error> {
+    let mut cmd = std::process::Command::new(engine);
+    cmd.args(args).current_dir(home).env("HOME", home).env("CFFIXED_USER_HOME", home).env("USERPROFILE", home);
+    for v in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] {
+        cmd.env_remove(v);
+    }
+    cmd.stdin(std::process::Stdio::null()).stdout(out).stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // no console window
+    }
+    let done = cmd.spawn()?.wait_with_output()?;
+    if !done.status.success() {
+        let e = String::from_utf8_lossy(&done.stderr);
+        return Err(Error::LaunchFailed(format!("OpenCode: {}", e.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no answer"))));
+    }
+    Ok(())
+}
+
+/// The program writes to the home it runs in, so it is given a copy of the source's database.
+fn oc_copy(engine: &Path, src: &Path, dst: &Path, ids: &[String]) -> Result<Copied, Error> {
+    let mut done = Copied::default();
+    let have: BTreeSet<String> = oc_ids(dst)?.into_iter().map(|(id, ..)| id).collect();
+    let all = oc_ids(src)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let tmp = std::env::temp_dir().join(format!("multiplace-opencode-{}-{now}", std::process::id()));
+    private_dir(&tmp)?;
+    let r = (|| {
+        for id in ids {
+            let Some(chat) = all.iter().find(|(i, ..)| i == id) else { continue };
+            if have.contains(id) {
+                done.skipped += 1;
+                continue;
+            }
+            let db = tmp.join(OC_DB);
+            if !db.exists() {
+                std::fs::create_dir_all(db.parent().ok_or(Error::NoHome)?)?;
+                copy_db(&src.join(OC_DB), &db)?;
+            }
+            // the sessions its agents had inside it follow their parent
+            let mut family = vec![chat];
+            let mut at = 0;
+            while at < family.len() {
+                let parent = &family[at].0;
+                family.extend(all.iter().filter(|(_, p, _)| p.as_ref() == Some(parent)));
+                at += 1;
+            }
+            for (id, _, folder) in family {
+                if have.contains(id) {
+                    continue;
+                }
+                let file = tmp.join("session.json");
+                oc_run(engine, &tmp, &["session".as_ref(), "export".as_ref(), "--standalone".as_ref(), id.as_ref()], std::fs::File::create(&file)?.into())?;
+                // it refuses a folder that is gone; the session then opens in the home folder
+                let gone = !Path::new(folder).is_dir();
+                let real = directories::BaseDirs::new().ok_or(Error::NoHome)?.home_dir().to_path_buf();
+                let folder = if gone { real.as_os_str() } else { folder.as_ref() };
+                let args = ["session".as_ref(), "import".as_ref(), "--standalone".as_ref(), "--directory".as_ref(), folder, file.as_os_str()];
+                oc_run(engine, dst, &args, std::process::Stdio::null())?;
+            }
+            done.copied += 1;
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp); // ours, made above
+    r.map(|()| done)
+}
+
+/// Every session's id, parent and folder.
+type OcRow = (String, Option<String>, String);
+fn oc_ids(home: &Path) -> Result<Vec<OcRow>, Error> {
+    let db = home.join(OC_DB);
+    if !db.is_file() {
+        return Ok(Vec::new());
+    }
+    let c = open_ro(&db)?;
+    let mut q = c.prepare("select id, parent_id, directory from session_v2")?;
+    let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 #[cfg(test)]
@@ -727,6 +1109,65 @@ mod tests {
         let t = temp("bad");
         write(t.join(AG_INDEX), b"\xff\xff\xff");
         assert!(ag_index(&t).is_err());
+        let _ = std::fs::remove_dir_all(t);
+    }
+
+    #[test]
+    fn a_grok_session_goes_whole_and_only_once() {
+        let t = temp("grok");
+        let (src, dst) = (t.join("a"), t.join("b"));
+        write(src.join(format!("sessions/{A}/meta.json")), br#"{"title":"Salom","updatedAtMs":1797706144364,"isArchived":false,"workspacePaths":["/My Work"]}"#);
+        write(src.join(format!("sessions/{B}/meta.json")), b"{}"); // no database: not a session
+        write(src.join(format!("projects/My-Work/agent-transcripts/{A}/{A}.jsonl")), b"x");
+        // open and not yet written back, as while the app runs
+        let c = Connection::open(src.join(format!("sessions/{A}/session.sqlite"))).unwrap();
+        c.execute_batch("pragma journal_mode=wal; create table k(n); insert into k values(7)").unwrap();
+        let l = grok_list(&src).unwrap();
+        assert_eq!(l.len(), 1);
+        assert_eq!((l[0].title.as_str(), l[0].folder.as_str(), l[0].updated), ("Salom", "/My Work", 1797706144));
+        assert_eq!(grok_copy(&src, &dst, &[A.into()]).unwrap().copied, 1);
+        assert_eq!(grok_list(&dst).unwrap(), l);
+        let n: i64 = Connection::open(dst.join(format!("sessions/{A}/session.sqlite"))).unwrap().query_row("select n from k", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 7);
+        assert!(dst.join(format!("projects/My-Work/agent-transcripts/{A}/{A}.jsonl")).exists());
+        assert_eq!(std::fs::read_dir(dst.join("sessions")).unwrap().count(), 1, "nothing half-made is left");
+        assert_eq!(grok_copy(&src, &dst, &[A.into()]).unwrap().skipped, 1);
+        assert!(grok_copy(&src, &dst, &["../x".into()]).is_err());
+        let _ = std::fs::remove_dir_all(t);
+    }
+
+    #[test]
+    fn a_deepseek_session_is_added_to_the_list_of_its_folder() {
+        let t = temp("dsh");
+        let (src, dst) = (t.join("a"), t.join("b"));
+        let (one, blank) = (format!("session-{A}"), format!("session-{B}"));
+        let list = |ids: &[&str], ws: &str| {
+            serde_json::to_vec(&serde_json::json!({"unit":{"name":"workspace","version":2},
+                "global":{"initialized":true,"workspaceIds":[ws],"archivedSessionIds":[],"pinnedSessionIds":[],"defaultWorkspaceId":ws},
+                "tables":{"workspaces":{ws:{"path":"/w","title":"w","sessionIds":ids}}}})).unwrap()
+        };
+        write(src.join(DSH_LIST), &list(&[&one, &blank], "ws-a"));
+        for (id, b) in [(&one, false), (&blank, true)] {
+            write(src.join(format!("sessions/--w--/{id}/session.v4.jsonl.zstd")), b"x");
+            write(src.join(format!("sessions/--w--/{id}/session.lock")), b"");
+            let sum = serde_json::json!({"record":{"rows":{"title":{"val":"Salom"},"sessionListMetadata":{"val":{"blank":b,"lastPromptAt":1797591674481i64}}}}});
+            write(src.join(dsh_cache(id)), &serde_json::to_vec(&sum).unwrap());
+        }
+        let l = dsh_list(&src).unwrap();
+        assert_eq!(l.len(), 1, "the empty one is not a session yet");
+        assert_eq!((l[0].title.as_str(), l[0].folder.as_str(), l[0].updated), ("Salom", "/w", 1797591674));
+
+        // into a profile that has its own session in the same folder, and into one never opened
+        write(dst.join(DSH_LIST), &list(&["session-mine"], "ws-b"));
+        for d in [&dst, &t.join("new")] {
+            assert_eq!(dsh_copy(&src, d, std::slice::from_ref(&one)).unwrap().copied, 1);
+            assert_eq!(dsh_list(d).unwrap(), l);
+            assert!(!d.join(format!("sessions/--w--/{one}/session.lock")).exists());
+            assert_eq!(dsh_copy(&src, d, std::slice::from_ref(&one)).unwrap().skipped, 1);
+        }
+        let v = read_json(&dst.join(DSH_LIST)).unwrap();
+        assert_eq!(v["tables"]["workspaces"]["ws-b"]["sessionIds"], serde_json::json!([one, "session-mine"]));
+        assert_eq!(v["global"]["workspaceIds"], serde_json::json!(["ws-b"]));
         let _ = std::fs::remove_dir_all(t);
     }
 

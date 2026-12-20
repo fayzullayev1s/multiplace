@@ -13,6 +13,9 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 pub struct Sweep {
     pub pids: Vec<u32>,
+    /// How many of them are background programs (`homes_at`), which the app may leave behind when
+    /// the person closes it.
+    pub helpers: usize,
     /// The app's main process. Chromium tags every child with `--type=`, so the one without it is
     /// the parent — and it is the only one worth asking to quit. Signalling the helpers instead just
     /// makes the parent respawn them.
@@ -26,6 +29,12 @@ pub struct Sweep {
 }
 
 impl Sweep {
+    /// Is the app itself open, not just something it left behind? This is what a person calls
+    /// running, and what decides whether the profile can be opened; whoever touches its files asks
+    /// `is_running`.
+    pub fn is_open(&self) -> bool {
+        self.pids.len() > self.helpers
+    }
     pub fn is_running(&self) -> bool {
         !self.pids.is_empty()
     }
@@ -90,9 +99,58 @@ fn app_of(data_dir: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Is this one of the background programs of a Hermes profile? They carry the profile only in their
+/// environment, and outlive the window by some seconds while still writing to its folder: a profile
+/// moved to the Trash in that time would get a new folder at its old place. Seen 2026-12-19.
+fn homes_at(env: &[std::ffi::OsString], home: Option<&Path>) -> bool {
+    let Some(home) = home else { return false };
+    env.iter()
+        .filter_map(|e| e.to_str()?.strip_prefix("HERMES_HOME="))
+        .any(|v| paths_equal(v, &home.to_string_lossy()))
+}
+
+/// The helper of a Grok Build profile, by the number it writes into its own folder. It stays after the
+/// window closes until it is asked to quit, and it renames itself, which spoils its arguments and
+/// environment for anyone reading them (seen 2026-12-20). The number may have passed to another
+/// program since, so `is_grok_helper` looks at the program too.
+fn grok_helper(data_dir: &Path) -> Option<u32> {
+    let b = std::fs::read(data_dir.join(crate::launch::GROK_HOME_DIR).join("daemon.json")).ok()?;
+    u32::try_from(serde_json::from_slice::<serde_json::Value>(&b).ok()?["pid"].as_u64()?).ok()
+}
+
+fn is_grok_helper(exe: &Path, first_arg: &str) -> bool {
+    let exe = exe.to_string_lossy().to_lowercase();
+    first_arg.trim_end() == "grok-agents" || exe.contains("grok build") || exe.contains("cursor")
+}
+
+/// Chromium's crash reporter for this profile. It names the profile only as the place of its reports,
+/// and QoderWork leaves it behind when it quits (seen 2026-12-20).
+fn is_crash_handler(args: &[String], data_dir: &Path) -> bool {
+    args.iter().filter_map(|a| a.strip_prefix("--database=")).any(|v| {
+        Path::new(v).parent().is_some_and(|d| paths_equal(&d.to_string_lossy(), &data_dir.to_string_lossy()))
+    })
+}
+
+/// A program that lives in the profile's own folder: OpenCode downloads its service into its home, and
+/// that can go on running after the window is closed (seen 2026-12-20).
+fn lives_in(exe: &Path, data_dir: &Path) -> bool {
+    let Some(profile) = data_dir.parent() else { return false };
+    exe.starts_with(profile) || profile.canonicalize().is_ok_and(|p| exe.starts_with(p))
+}
+
+/// Are these two programs parts of one app? The same bundle on macOS, the same folder elsewhere.
+fn same_app(a: &Path, b: &Path) -> bool {
+    fn root(p: &Path) -> Option<&Path> {
+        p.ancestors().filter(|d| d.extension().is_some_and(|e| e == "app")).last().or_else(|| p.parent())
+    }
+    root(a).is_some() && root(a) == root(b)
+}
+
 pub fn sweep(data_dir: &Path) -> Sweep {
     let want = data_dir.to_string_lossy().to_string();
     let app = app_of(data_dir);
+    let hermes_home = Some(data_dir.join(crate::launch::HERMES_HOME_DIR)).filter(|d| d.is_dir());
+    let grok = grok_helper(data_dir);
     let mut sys = System::new_with_specifics(
         RefreshKind::new().with_processes(ProcessRefreshKind::everything()),
     );
@@ -104,10 +162,17 @@ pub fn sweep(data_dir: &Path) -> Sweep {
     let me = sysinfo::get_current_pid().ok().and_then(|p| sys.process(p)).and_then(|p| p.user_id().cloned());
 
     let mut pids = Vec::new();
+    let mut helpers = 0;
     let mut main: Option<u32> = None;
     let mut opaque = 0usize;
     let mut opaque_names = Vec::new();
+    let mut children = Vec::new();
     for (pid, p) in sys.processes() {
+        // An app that has just quit leaves zombies for a moment, and a zombie's arguments read empty:
+        // counted as unreadable, they made Trash refuse a clone that was stopped (OpenCode, Linux, 2026-12-20).
+        if p.status() == sysinfo::ProcessStatus::Zombie {
+            continue;
+        }
         let cmd = p.cmd();
         if cmd.is_empty() {
             // Visible process, unreadable arguments. On Windows this is how an elevated app of the
@@ -120,15 +185,34 @@ pub fn sweep(data_dir: &Path) -> Sweep {
             }
             continue;
         }
-        let args: Vec<String> = cmd.iter().map(|a| a.to_string_lossy().to_string()).collect();
+        let args = crate::adapter::unsquash(cmd.iter().map(|a| a.to_string_lossy().to_string()).collect());
         if crate::adapter::cmd_matches(&args, &want, paths_equal) {
             if !crate::adapter::is_child(&args) {
                 main = Some(pid.as_u32());
+            } else {
+                children.push(p);
             }
             pids.push(pid.as_u32());
+        } else if is_crash_handler(&args, data_dir)
+            || p.exe().is_some_and(|e| lives_in(e, data_dir))
+            || homes_at(p.environ(), hermes_home.as_deref())
+            || (grok == Some(pid.as_u32()) && is_grok_helper(p.exe().unwrap_or(Path::new("")), &args[0]))
+        {
+            pids.push(pid.as_u32());
+            helpers += 1;
         }
     }
-    Sweep { pids, main, opaque, opaque_names }
+    // ZCode renames its main process, which wipes the arguments that name the profile. Its children
+    // keep theirs, so the program that started them is the one. Seen 2026-12-20.
+    if main.is_none() {
+        main = children.iter().find_map(|c| {
+            let up = sys.process(c.parent()?)?;
+            let id = up.pid().as_u32();
+            (!pids.contains(&id) && same_app(up.exe()?, c.exe()?)).then_some(id)
+        });
+        pids.extend(main);
+    }
+    Sweep { pids, helpers, main, opaque, opaque_names }
 }
 
 /// Does any of our own processes use something below `dir`? A process whose arguments cannot be
@@ -150,20 +234,33 @@ pub fn main_app_running(app: &Path) -> bool {
         RefreshKind::new().with_processes(ProcessRefreshKind::everything()),
     );
     sys.refresh_processes(ProcessesToUpdate::All, true);
+    let program = crate::adapter::program(app).unwrap_or_else(|| app.to_path_buf());
+    let app = program.as_path();
     let mac = app.join("Contents/MacOS");
     sys.processes().values().any(|p| {
-        let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().to_string()).collect();
+        let args = crate::adapter::unsquash(p.cmd().iter().map(|a| a.to_string_lossy().to_string()).collect());
         let exe = p.exe().map(Path::to_path_buf).or_else(|| args.first().map(Into::into)).unwrap_or_default();
         let ours = if cfg!(target_os = "macos") { exe.starts_with(&mac) } else { paths_equal(&exe.to_string_lossy(), &app.to_string_lossy()) };
         ours && !crate::adapter::is_child(&args) && !args.iter().any(|a| a.starts_with("--user-data-dir"))
     })
 }
 
+/// `sweep` for someone about to change the profile's files: what a closed app left behind is asked
+/// to quit first, so the answer is not "running" for a profile with no window to close.
+pub fn settle(data_dir: &Path) -> Sweep {
+    let s = sweep(data_dir);
+    if s.is_open() || !s.is_running() {
+        return s;
+    }
+    let _ = quit_and_wait(data_dir, std::time::Duration::from_secs(10));
+    sweep(data_dir)
+}
+
 /// Ask the processes to quit and wait. Never force-kills.
 ///
-/// Windows note: there is no equivalent of macOS's real quit event. `taskkill` without `/F` posts
-/// WM_CLOSE to the top-level windows, which many Electron apps treat as "minimise to tray" — so the
-/// process can legitimately survive. The caller must surface that instead of hanging.
+/// Windows note: an app may answer the close button by hiding in the tray, so after two tries it gets
+/// the message Windows sends when the person signs out (`winquit`). It can refuse that too, and then
+/// the caller says so.
 pub fn quit_and_wait(data_dir: &Path, timeout: std::time::Duration) -> Result<bool, Error> {
     let s = sweep(data_dir);
     if s.pids.is_empty() {
@@ -178,6 +275,7 @@ pub fn quit_and_wait(data_dir: &Path, timeout: std::time::Duration) -> Result<bo
     // reported Some(true), and was ignored; a second one seconds later ended it immediately).
     let deadline = std::time::Instant::now() + timeout;
     let mut next_signal = std::time::Instant::now();
+    let mut round = 0;
 
     while std::time::Instant::now() < deadline {
         let s = sweep(data_dir);
@@ -189,7 +287,8 @@ pub fn quit_and_wait(data_dir: &Path, timeout: std::time::Duration) -> Result<bo
                 Some(m) => vec![m],
                 None => s.pids.clone(),
             };
-            request_quit(&targets);
+            request_quit(&s, &targets, round);
+            round += 1;
             next_signal = std::time::Instant::now() + std::time::Duration::from_secs(3);
         }
         std::thread::sleep(std::time::Duration::from_millis(400));
@@ -197,31 +296,15 @@ pub fn quit_and_wait(data_dir: &Path, timeout: std::time::Duration) -> Result<bo
     Ok(false)
 }
 
-/// Politely ask these processes to exit. Never force-kills: unsaved work belongs to the user.
-/// Windows' graceful close: `taskkill` WITHOUT /F, i.e. the polite half of Task Manager's "End task".
-/// Compiled on every platform deliberately — see resolve_app_windows for why.
-/// Note that many Electron apps treat the resulting WM_CLOSE as "minimise to tray", so the process may
-/// legitimately survive; the caller reports that rather than escalating to a force kill.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn request_quit_windows(pids: &[u32]) {
-    for pid in pids {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string()])
-            .output();
-    }
-}
-
-/// Two whole functions rather than one with a runtime branch: on Windows the `cfg!(windows)` version
-/// left a bare `return` as the final statement once the Unix arm was compiled out, and clippy's
-/// needless_return rejected it under -D warnings. Found by the first CI run on Windows — this file
-/// cannot be linted for Windows from a Mac.
+/// Ask these processes to exit, see `winquit`. The first two requests are the window's own close button.
 #[cfg(windows)]
-fn request_quit(pids: &[u32]) {
-    request_quit_windows(pids);
+fn request_quit(s: &Sweep, pids: &[u32], round: u32) {
+    crate::winquit::ask(pids, round >= 2, s.main.is_none());
 }
 
+/// Politely ask these processes to exit. Never force-kills: unsaved work belongs to the user.
 #[cfg(not(windows))]
-fn request_quit(pids: &[u32]) {
+fn request_quit(_: &Sweep, pids: &[u32], _round: u32) {
     let mut sys = System::new_with_specifics(
         RefreshKind::new().with_processes(ProcessRefreshKind::everything()),
     );
@@ -248,6 +331,47 @@ mod tests {
         assert!(arg_matches("--user-data-dir=/tmp/MultiPlace/Profiles/notion/work/data", dir));
         assert!(!arg_matches("--user-data-dir=/tmp/MultiPlace/Profiles/notion/work2/data", dir));
         assert!(!arg_matches("--user-data-dir=/tmp/MultiPlace/Profiles/notion/work", dir));
+    }
+
+    #[test]
+    fn a_background_program_is_known_by_its_home() {
+        let env: Vec<std::ffi::OsString> = vec!["PATH=/bin".into(), "HERMES_HOME=/p/work/data/hermes-home".into()];
+        assert!(homes_at(&env, Some(Path::new("/p/work/data/hermes-home"))));
+        assert!(!homes_at(&env, Some(Path::new("/p/work2/data/hermes-home"))));
+        assert!(!homes_at(&env, None), "a profile of another app has no such folder");
+    }
+
+    #[test]
+    fn a_crash_handler_is_known_by_where_its_reports_go() {
+        let a = |v: &str| vec!["/x/chrome_crashpad_handler".to_string(), format!("--database={v}")];
+        assert!(is_crash_handler(&a("/p/work/data/Crashpad"), Path::new("/p/work/data")));
+        assert!(!is_crash_handler(&a("/p/work2/data/Crashpad"), Path::new("/p/work/data")));
+        assert!(!is_crash_handler(&["x".into()], Path::new("/p/work/data")));
+    }
+
+    #[test]
+    fn a_program_in_the_profiles_folder_is_its_own() {
+        let d = Path::new("/P/OpenCode/T1/data");
+        assert!(lives_in(Path::new("/P/OpenCode/T1/home/Library/opencode-cli"), d));
+        assert!(!lives_in(Path::new("/P/OpenCode/T12/home/opencode-cli"), d));
+        assert!(!lives_in(Path::new("/Applications/OpenCode.app/Contents/MacOS/OpenCode"), d));
+    }
+
+    #[test]
+    fn a_child_and_its_parent_are_one_app_by_their_place() {
+        let main = Path::new("/Applications/ZCode.app/Contents/MacOS/ZCode");
+        let child = Path::new("/Applications/ZCode.app/Contents/Frameworks/ZCode Helper.app/Contents/MacOS/ZCode Helper");
+        assert!(same_app(main, child));
+        assert!(!same_app(Path::new("/sbin/launchd"), child));
+        assert!(same_app(Path::new("/opt/ZCode/zcode"), Path::new("/opt/ZCode/zcode")));
+        assert!(!same_app(Path::new("/usr/lib/systemd/systemd"), Path::new("/opt/ZCode/zcode")));
+    }
+
+    #[test]
+    fn a_number_that_passed_to_another_program_is_not_the_helper() {
+        assert!(is_grok_helper(Path::new("/Applications/Grok Build.app/Contents/Resources/app/resources/helpers/node"), "grok-agents   "));
+        assert!(is_grok_helper(Path::new(r"C:\Users\a\AppData\Local\Programs\cursor\Cursor.exe"), "Cursor.exe"));
+        assert!(!is_grok_helper(Path::new("/bin/zsh"), "-zsh"));
     }
 
     #[test]

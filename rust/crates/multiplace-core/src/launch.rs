@@ -33,6 +33,11 @@ pub fn resolve_app(reference: &str) -> Result<std::path::PathBuf, Error> {
             }
         }
     }
+    if cfg!(not(target_os = "macos")) {
+        if let Some(p) = crate::installed::find(reference) {
+            return Ok(p);
+        }
+    }
     if cfg!(target_os = "windows") {
         if let Some(p) = resolve_app_windows(reference) {
             return Ok(p);
@@ -93,6 +98,10 @@ fn resolve_app_windows(reference: &str) -> Option<std::path::PathBuf> {
 
 pub fn launch(app: &Path, data_dir: &Path, extra: &[String]) -> Result<(), Error> {
     std::fs::create_dir_all(data_dir).map_err(Error::Io)?;
+    let program = crate::adapter::program(app).ok_or_else(|| {
+        Error::LaunchFailed("Hermes is not set up yet: open it once and let it finish installing".into())
+    })?;
+    let app = program.as_path();
     // An app outside the three families (an old profile made before the list was narrowed) is
     // launched the Chromium way, as it always was.
     let flags = crate::adapter::kind_of(app).unwrap_or(crate::adapter::Kind::Chromium).args(data_dir);
@@ -104,14 +113,36 @@ pub fn launch(app: &Path, data_dir: &Path, extra: &[String]) -> Result<(), Error
         let mut open = Command::new("open");
         open.arg("-n").arg(app);
         if crate::adapter::needs_own_home(app) {
-            let home = own_home(data_dir)?;
+            let home = own_home(data_dir, crate::adapter::own_home_entries(app).unwrap_or_default())?;
+            if crate::adapter::is_opencode(app) {
+                opencode_port(&home, data_dir)?;
+            }
             open.arg("--env").arg(format!("HOME={}", home.display()));
+            if crate::adapter::moves_library(app) {
+                open.arg("--env").arg(format!("CFFIXED_USER_HOME={}", home.display()));
+            }
+        }
+        for (k, v) in env_home(app, data_dir)? {
+            open.arg("--env").arg(format!("{k}={}", v.display()));
         }
         if crate::adapter::is_codex(app) {
             for (k, v) in codex_env(data_dir)? {
                 open.arg("--env").arg(format!("{k}={}", v.display()));
             }
         }
+        if crate::adapter::is_grok(app) {
+            open.arg("--env").arg(format!("{GROK_ENV}={}", grok_home(data_dir)?.display()));
+        }
+        if crate::adapter::is_dsh(app) {
+            open.arg("--env").arg(format!("DSH_HOME={}", dsh_home(data_dir)?.display()));
+        }
+        if crate::adapter::is_hermes(app) {
+            for (k, v) in hermes_env(data_dir)? {
+                open.arg("--env").arg(format!("{k}={}", v.display()));
+            }
+        }
+        // stdin and stdout may be the MCP server's line to the AI: nothing else may touch them
+        open.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
         let mut child = open.arg("--args").args(&flags).args(extra).spawn().map_err(Error::Io)?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
@@ -136,8 +167,30 @@ pub fn launch(app: &Path, data_dir: &Path, extra: &[String]) -> Result<(), Error
         // any terminal, script or CI step: the shell would appear to freeze until the browser quits.
         // macOS avoids this only because `open -n` hands the launch to LaunchServices.
         let mut cmd = Command::new(app);
+        if let Some(entries) = crate::adapter::own_home_entries(app) {
+            let vars = plain_home(data_dir, entries)?;
+            if crate::adapter::is_opencode(app) {
+                opencode_port(&vars[0].1, data_dir)?;
+            }
+            if crate::adapter::is_copilot(app) {
+                // On Windows it asks the system for the home folder, not USERPROFILE: two clones shared
+                // the person's own `.copilot`, and the second one quit (seen 2026-12-20).
+                cmd.env("COPILOT_HOME", vars[0].1.join(".copilot"));
+            }
+            cmd.envs(vars);
+        }
+        cmd.envs(env_home(app, data_dir)?);
         if crate::adapter::is_codex(app) {
             cmd.envs(codex_env(data_dir)?);
+        }
+        if crate::adapter::is_grok(app) {
+            cmd.env(GROK_ENV, grok_home(data_dir)?);
+        }
+        if crate::adapter::is_dsh(app) {
+            cmd.env("DSH_HOME", dsh_home(data_dir)?);
+        }
+        if crate::adapter::is_hermes(app) {
+            cmd.envs(hermes_env(data_dir)?);
         }
         cmd.args(&flags)
             .args(extra)
@@ -163,22 +216,142 @@ pub fn launch(app: &Path, data_dir: &Path, extra: &[String]) -> Result<(), Error
     Ok(())
 }
 
+/// FNV-1a: the same number on every run, which std's hasher does not promise.
+fn fnv1a(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Give a profile's OpenCode a port of its own. Every OpenCode asks for 49374, so the service of a
+/// second one did not start while the first was open (seen 2026-12-20). The port follows from the
+/// profile's place, so a copy of a profile gets another one; below 28672 no system hands ports out.
+fn opencode_port(home: &Path, data_dir: &Path) -> Result<(), Error> {
+    let port = 20000 + (fnv1a(&data_dir.to_string_lossy()) & 0xffff_ffff) % 8000;
+    let dir = home.join(".config").join("opencode");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join("service.json");
+    let mut v: serde_json::Map<String, serde_json::Value> =
+        std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if v.get("port").and_then(serde_json::Value::as_u64) == Some(port) {
+        return Ok(());
+    }
+    v.insert("port".into(), port.into());
+    let text = serde_json::to_vec_pretty(&v).map_err(|e| fail(&e.to_string()))?;
+    let new = dir.join(".service.json.new"); // it holds the service's password: whole or not at all
+    std::fs::write(&new, text)?;
+    #[cfg(unix)]
+    set_mode(&new, 0o600)?;
+    std::fs::rename(&new, &file)?;
+    Ok(())
+}
+
+/// The variables of `adapter::env_home`, with the folders they name made.
+fn env_home(app: &Path, data_dir: &Path) -> Result<Vec<(&'static str, std::path::PathBuf)>, Error> {
+    let Some((dir, vars)) = crate::adapter::env_home(app) else { return Ok(Vec::new()) };
+    let home = if dir.is_empty() { data_dir.to_path_buf() } else { private_dir(data_dir, dir)? };
+    Ok(vars
+        .iter()
+        .map(|(k, is)| {
+            let v = match is {
+                crate::adapter::EnvIs::Data => data_dir.to_path_buf(),
+                crate::adapter::EnvIs::Home => home.clone(),
+                crate::adapter::EnvIs::Text(t) => std::path::PathBuf::from(t),
+            };
+            (*k, v)
+        })
+        .collect())
+}
+
 /// Codex's own folder inside a profile's data folder (see `adapter::is_codex`).
 pub const CODEX_HOME_DIR: &str = "codex-home";
 
 /// The environment that gives Codex its own sign-in and chats. The folder holds the sign-in, so
 /// nobody else may read it.
 fn codex_env(data_dir: &Path) -> Result<[(&'static str, std::path::PathBuf); 2], Error> {
-    let home = data_dir.join(CODEX_HOME_DIR);
-    std::fs::create_dir_all(&home)?;
-    #[cfg(unix)]
-    set_mode(&home, 0o700)?;
+    let home = private_dir(data_dir, CODEX_HOME_DIR)?;
     Ok([("CODEX_ELECTRON_USER_DATA_PATH", data_dir.to_path_buf()), ("CODEX_HOME", home)])
 }
 
-/// Entries of the real home a profile home must NOT share: they hold the account.
-/// `Library` carries the login Keychain; `.gemini` carries Antigravity's agent state.
-const PRIVATE_HOME_ENTRIES: &[&str] = &["Library", ".gemini", ".Trash", ".CFUserTextEncoding"];
+/// Grok Build's own folder inside a profile's data folder (see `adapter::is_grok`). The bash and
+/// PowerShell command lines use the same name.
+pub const GROK_HOME_DIR: &str = "grok-home";
+const GROK_ENV: &str = "MOLTEN_GLASS_DAEMON_DIR";
+
+/// What Grok Build is told: its helper puts `daemon.sock` right in that folder, and a socket's path
+/// may be 103 bytes long at most on macOS (107 on Linux), which a profile's path can pass. So it gets
+/// a short link to the folder. Windows names its pipe after a hash of the path and needs none.
+fn grok_home(data_dir: &Path) -> Result<std::path::PathBuf, Error> {
+    let real = private_dir(data_dir, GROK_HOME_DIR)?;
+    #[cfg(unix)]
+    {
+        let link = grok_link(&real)?;
+        short_link(&link, &real)?;
+        Ok(link)
+    }
+    #[cfg(not(unix))]
+    Ok(real)
+}
+
+/// Where that link is: `~/.multiplace/<hash of the folder's path>`.
+#[cfg(unix)]
+fn grok_link(real: &Path) -> Result<std::path::PathBuf, Error> {
+    let home = directories::BaseDirs::new().ok_or(Error::NoHome)?.home_dir().to_path_buf();
+    let h = fnv1a(&real.to_string_lossy());
+    Ok(home.join(".multiplace").join(format!("{h:016x}")))
+}
+
+/// Make the link, or make it again when it points elsewhere.
+#[cfg(unix)]
+fn short_link(link: &Path, target: &Path) -> Result<(), Error> {
+    if let Some(dir) = link.parent() {
+        std::fs::create_dir_all(dir)?;
+        set_mode(dir, 0o700)?;
+    }
+    match std::fs::symlink_metadata(link) {
+        Ok(m) if m.is_symlink() && std::fs::read_link(link)? == target => return Ok(()),
+        Ok(m) if m.is_symlink() => std::fs::remove_file(link)?,
+        Ok(_) => return Err(Error::Exists(link.display().to_string())),
+        Err(_) => {}
+    }
+    std::os::unix::fs::symlink(target, link)?;
+    Ok(())
+}
+
+/// DeepSeek Harness's own folder inside a profile's data folder (see `adapter::is_dsh`). The bash and
+/// PowerShell command lines use the same name.
+pub const DSH_HOME_DIR: &str = "dsh-home";
+
+fn dsh_home(data_dir: &Path) -> Result<std::path::PathBuf, Error> {
+    private_dir(data_dir, DSH_HOME_DIR)
+}
+
+/// Hermes's own folder inside a profile's data folder (see `adapter::is_hermes`). The bash and
+/// PowerShell command lines use the same name.
+pub const HERMES_HOME_DIR: &str = "hermes-home";
+
+/// The environment that gives Hermes its own sign-ins and chats, run from the main install's files.
+fn hermes_env(data_dir: &Path) -> Result<Vec<(&'static str, std::path::PathBuf)>, Error> {
+    let mut v = vec![
+        ("HERMES_HOME", private_dir(data_dir, HERMES_HOME_DIR)?),
+        ("HERMES_DESKTOP_USER_DATA_DIR", data_dir.to_path_buf()),
+    ];
+    if let Some(root) = crate::adapter::hermes_root() {
+        v.push(("HERMES_DESKTOP_HERMES_ROOT", root));
+    }
+    Ok(v)
+}
+
+/// A folder in the profile that holds a sign-in: created when missing, readable by its owner only.
+fn private_dir(data_dir: &Path, name: &str) -> Result<std::path::PathBuf, Error> {
+    let d = data_dir.join(name);
+    std::fs::create_dir_all(&d)?;
+    #[cfg(unix)]
+    set_mode(&d, 0o700)?;
+    Ok(d)
+}
+
+/// Entries of the real home no profile home shares: `Library` carries the login Keychain, `AppData`
+/// is its like on Windows. Each app adds its own, see `adapter::own_home_entries`.
+const PRIVATE_HOME_ENTRIES: &[&str] = &["Library", "AppData", ".Trash", ".CFUserTextEncoding"];
 
 /// Keychain service name of the profile keychains' passwords in the user's REAL login keychain.
 /// The bash `PROFILE_KC_SERVICE` in the `multiplace` script must stay identical.
@@ -210,9 +383,9 @@ pub fn is_private_keychain_path(p: &Path) -> bool {
 /// keychain is made: the profile starts signed out. Any failure is an error, so the caller does
 /// not launch with the shared login.
 #[cfg(unix)]
-pub fn own_home(data_dir: &Path) -> Result<std::path::PathBuf, Error> {
+pub fn own_home(data_dir: &Path, entries: &[&str]) -> Result<std::path::PathBuf, Error> {
     let real = directories::BaseDirs::new().ok_or(Error::NoHome)?.home_dir().to_path_buf();
-    own_home_with(data_dir, &real, PROFILE_KC_SERVICE)
+    own_home_with(data_dir, &real, PROFILE_KC_SERVICE, entries)
 }
 
 /// The profile keychain's real file name (see `own_home_with` for why it is not `login.keychain-db`).
@@ -233,7 +406,6 @@ fn aside_name(dir: &Path, name: &str) -> std::path::PathBuf {
     }
 }
 
-#[cfg(unix)]
 fn fail(m: &str) -> Error {
     Error::LaunchFailed(m.into())
 }
@@ -357,7 +529,6 @@ fn unlock(home: &Path, kc: &Path, pw: &str) -> bool {
 }
 
 /// A directory the profile owns must be a real directory, not a link into somebody else's.
-#[cfg(unix)]
 fn own_dir(p: &Path) -> Result<(), Error> {
     if let Ok(m) = std::fs::symlink_metadata(p) {
         if m.file_type().is_symlink() || !m.is_dir() {
@@ -368,32 +539,124 @@ fn own_dir(p: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// Remove a link, never what it points to. A folder junction counts as a folder on Windows.
+fn unlink(p: &Path) -> std::io::Result<()> {
+    if cfg!(windows) && std::fs::remove_dir(p).is_ok() {
+        return Ok(());
+    }
+    std::fs::remove_file(p)
+}
+
+/// Fill a profile's home: links to what the real one holds, but a folder of its own for each entry in
+/// `entries`. New things appear in the real home over time, so what is missing is linked every launch.
+fn link_home(home: &Path, real: &Path, entries: &[&str]) -> Result<(), Error> {
+    let mut own: Vec<&str> = PRIVATE_HOME_ENTRIES.to_vec();
+    own.extend(entries.iter().filter(|e| !e.contains('/')));
+    for e in entries {
+        // `.config/devin`: `.config` is a real folder here, with links to all but `devin`
+        let (dir, _) = e.rsplit_once('/').unwrap_or(("", e));
+        let mut at = String::new();
+        for part in dir.split('/').filter(|p| !p.is_empty()) {
+            if at.is_empty() {
+                own.push(part);
+                at = part.to_string();
+            } else {
+                at = format!("{at}/{part}");
+            }
+            // an earlier version linked the whole folder
+            let d = home.join(&at);
+            if std::fs::symlink_metadata(&d).is_ok_and(|m| m.file_type().is_symlink()) {
+                unlink(&d)?;
+            }
+            own_dir(&d)?;
+            let skip: Vec<&str> = entries
+                .iter()
+                .filter_map(|o| o.strip_prefix(&format!("{at}/")))
+                .filter_map(|o| o.split('/').next())
+                .collect();
+            link_all(&d, &real.join(&at), &skip);
+        }
+        let d = home.join(e);
+        if std::fs::symlink_metadata(&d).is_ok_and(|m| m.file_type().is_symlink()) {
+            unlink(&d)?;
+        }
+        own_dir(&d)?;
+    }
+    link_all(home, real, &own);
+    Ok(())
+}
+
+fn link_all(to: &Path, from: &Path, skip: &[&str]) {
+    for e in std::fs::read_dir(from).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let Some(n) = name.to_str() else { continue };
+        let link = to.join(&name);
+        if !skip.contains(&n) && std::fs::symlink_metadata(&link).is_err() {
+            link_one(&e.path(), &link);
+        }
+    }
+}
+
 #[cfg(unix)]
-fn own_home_with(data_dir: &Path, real: &Path, service: &str) -> Result<std::path::PathBuf, Error> {
+fn link_one(target: &Path, link: &Path) {
+    let _ = std::os::unix::fs::symlink(target, link);
+}
+
+/// Windows asks for administrator rights for a symlink, but not for a folder junction or a hard link.
+#[cfg(windows)]
+fn link_one(target: &Path, link: &Path) {
+    let name = link.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+    if name.starts_with("ntuser") {
+        return; // the account's registry
+    }
+    // "My Documents" and the like are links already, closed to everybody
+    if std::fs::symlink_metadata(target).map(|m| m.file_type().is_symlink()).unwrap_or(true) {
+        return;
+    }
+    if target.is_dir() {
+        // not `mklink`: one `cmd` per entry took minutes on a busy computer
+        let _ = junction::create(target, link);
+    } else {
+        let _ = std::fs::hard_link(target, link);
+    }
+}
+
+/// A profile's home on Windows and Linux: the same links, no Keychain to make.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn plain_home(data_dir: &Path, entries: &[&str]) -> Result<Vec<(&'static str, std::path::PathBuf)>, Error> {
+    let real = directories::BaseDirs::new().ok_or(Error::NoHome)?.home_dir().to_path_buf();
+    let home = data_dir.parent().ok_or_else(|| fail("profile has no parent"))?.join("home");
+    if home == real {
+        return Err(fail("profile home would be the real home"));
+    }
+    own_dir(&home)?;
+    #[cfg(unix)]
+    set_mode(&home, 0o700)?;
+    link_home(&home, &real, entries)?;
+    if cfg!(windows) {
+        let (roaming, local) = (home.join("AppData").join("Roaming"), home.join("AppData").join("Local"));
+        own_dir(&roaming)?;
+        own_dir(&local)?;
+        return Ok(vec![("USERPROFILE", home), ("APPDATA", roaming), ("LOCALAPPDATA", local)]);
+    }
+    Ok(vec![("HOME", home)])
+}
+
+#[cfg(unix)]
+fn own_home_with(data_dir: &Path, real: &Path, service: &str, entries: &[&str]) -> Result<std::path::PathBuf, Error> {
     let base = data_dir.parent().ok_or_else(|| fail("profile has no parent"))?;
     let home = base.join("home");
     if home == real {
         return Err(fail("profile home would be the real home"));
     }
     let keychains = home.join("Library/Keychains");
-    for d in [&home, &home.join("Library"), &keychains, &home.join(".gemini")] {
+    for d in [&home, &home.join("Library"), &keychains] {
         own_dir(d)?;
     }
     set_mode(&home, 0o700)?;
     set_mode(&keychains, 0o700)?;
 
-    // New entries appear in the real home over time; link what is missing, every launch.
-    for e in std::fs::read_dir(real)?.flatten() {
-        let name = e.file_name();
-        let Some(n) = name.to_str() else { continue };
-        if PRIVATE_HOME_ENTRIES.contains(&n) {
-            continue;
-        }
-        let link = home.join(&name);
-        if std::fs::symlink_metadata(&link).is_err() {
-            let _ = std::os::unix::fs::symlink(e.path(), &link);
-        }
-    }
+    link_home(&home, real, entries)?;
 
     // macOS finds the login keychain at `login.keychain-db`, but securityd refuses to unlock a file
     // of that name with an explicit password (the error says the password is wrong, even for the
@@ -494,7 +757,7 @@ fn own_home_with(data_dir: &Path, real: &Path, service: &str) -> Result<std::pat
     Ok(home)
 }
 #[cfg(not(unix))]
-pub fn own_home(_data_dir: &Path) -> Result<std::path::PathBuf, Error> {
+pub fn own_home(_data_dir: &Path, _entries: &[&str]) -> Result<std::path::PathBuf, Error> {
     Err(Error::LaunchFailed("a separate home is only used on macOS".into()))
 }
 
@@ -632,7 +895,7 @@ mod own_home_tests {
     fn a_profile_home_links_the_real_home_keeps_the_account_private_and_locks_the_keychain() {
         let (_g, c, data) = setup("main");
         let before = real_state();
-        let home = own_home_with(&data, &real_home(), &c.service).unwrap();
+        let home = own_home_with(&data, &real_home(), &c.service, &[".gemini"]).unwrap();
         assert_eq!(home, c.base.join("home"));
         let real = real_home();
         for own in ["Library", ".gemini"] {
@@ -670,7 +933,7 @@ mod own_home_tests {
         // a second launch (permissions loosened meanwhile) is idempotent and tightens again
         std::fs::set_permissions(&kc, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
         std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        assert_eq!(own_home_with(&data, &real, &c.service).unwrap(), home);
+        assert_eq!(own_home_with(&data, &real, &c.service, &[".gemini"]).unwrap(), home);
         assert_eq!((mode(&kc), mode(&home)), (0o600, 0o700));
         assert_eq!(read_id(&home).unwrap(), id);
         assert_eq!(stored_password(&real, &c.service, &id).unwrap(), pw);
@@ -691,7 +954,7 @@ mod own_home_tests {
         let kc = kcd.join(PROFILE_KC_FILE);
         let before = real_state();
 
-        own_home_with(&data, &real_home(), &c.service).unwrap();
+        own_home_with(&data, &real_home(), &c.service, &[".gemini"]).unwrap();
 
         assert!(!unlocks(&home, &kc, ""), "still opens with the empty password");
         let id = read_id(&home).unwrap();
@@ -706,7 +969,7 @@ mod own_home_tests {
     fn a_missing_password_keeps_the_old_file_aside_and_starts_signed_out() {
         let (_g, c, data) = setup("missing");
         let real = real_home();
-        let home = own_home_with(&data, &real, &c.service).unwrap();
+        let home = own_home_with(&data, &real, &c.service, &[".gemini"]).unwrap();
         let kc = home.join("Library/Keychains").join(PROFILE_KC_FILE);
         let (ok, _) = out(&["add-generic-password", "-a", "acct", "-s", "old-item", "-w", "v", kc.to_str().unwrap()], &home);
         assert!(ok);
@@ -719,7 +982,7 @@ mod own_home_tests {
         let before = real_state();
 
         let t = std::time::Instant::now();
-        own_home_with(&data, &real, &c.service).unwrap();
+        own_home_with(&data, &real, &c.service, &[".gemini"]).unwrap();
         assert!(t.elapsed().as_secs() < 20, "took suspiciously long");
 
         let aside: Vec<_> = std::fs::read_dir(home.join("Library/Keychains")).unwrap().flatten()
@@ -740,12 +1003,12 @@ mod own_home_tests {
     fn a_renamed_or_moved_profile_keeps_its_password() {
         let (_g, c, data) = setup("moved");
         let real = real_home();
-        let home = own_home_with(&data, &real, &c.service).unwrap();
+        let home = own_home_with(&data, &real, &c.service, &[".gemini"]).unwrap();
         let id = read_id(&home).unwrap();
         let moved = c.base.with_file_name(format!("{} moved", c.base.file_name().unwrap().to_string_lossy()));
         std::fs::rename(&c.base, &moved).unwrap();
         let guard = Cleanup { service: String::new(), base: moved.clone() };
-        let home2 = own_home_with(&moved.join("data"), &real, &c.service).unwrap();
+        let home2 = own_home_with(&moved.join("data"), &real, &c.service, &[".gemini"]).unwrap();
         assert_eq!(read_id(&home2).unwrap(), id, "a new keychain was made after the move");
         assert!(std::fs::read_dir(home2.join("Library/Keychains")).unwrap().flatten()
             .all(|e| !e.file_name().to_string_lossy().contains(".lost-")));
@@ -758,7 +1021,7 @@ mod own_home_tests {
         let home = c.base.join("home");
         std::fs::create_dir_all(&home).unwrap();
         std::os::unix::fs::symlink(real_home().join("Library"), home.join("Library")).unwrap();
-        assert!(own_home_with(&data, &real_home(), &c.service).is_err());
+        assert!(own_home_with(&data, &real_home(), &c.service, &[".gemini"]).is_err());
     }
 
     #[test]
@@ -793,7 +1056,7 @@ own_home "$1" >/dev/null"#;
         let kc1 = p1.join("home/Library/Keychains").join(PROFILE_KC_FILE);
         let (ok, _) = out(&["add-generic-password", "-a", "a", "-s", "cross-item", "-w", "v1", kc1.to_str().unwrap()], &p1.join("home"));
         assert!(ok);
-        own_home_with(&p1.join("data"), &real, &c.service).unwrap();
+        own_home_with(&p1.join("data"), &real, &c.service, &[".gemini"]).unwrap();
         let id1 = read_id(&p1.join("home")).unwrap();
         let pw1 = stored_password(&real, &c.service, &id1).unwrap();
         assert!(unlocks(&p1.join("home"), &kc1, &pw1));
@@ -804,7 +1067,7 @@ own_home "$1" >/dev/null"#;
         // Rust creates, bash opens
         let p2 = c.base.join("p2");
         std::fs::create_dir_all(p2.join("data")).unwrap();
-        own_home_with(&p2.join("data"), &real, &c.service).unwrap();
+        own_home_with(&p2.join("data"), &real, &c.service, &[".gemini"]).unwrap();
         let kc2 = p2.join("home/Library/Keychains").join(PROFILE_KC_FILE);
         let (ok, _) = out(&["add-generic-password", "-a", "a", "-s", "cross-item", "-w", "v2", kc2.to_str().unwrap()], &p2.join("home"));
         assert!(ok);
@@ -823,5 +1086,57 @@ own_home "$1" >/dev/null"#;
         let kc3 = kc3d.join(PROFILE_KC_FILE);
         assert!(!unlocks(&p3.join("home"), &kc3, ""));
         assert_eq!(real_state(), before);
+    }
+}
+
+#[cfg(test)]
+mod home_links {
+    use super::*;
+
+    #[test]
+    fn each_opencode_profile_gets_a_port_and_keeps_its_password() {
+        let t = std::env::temp_dir().join(format!("mp-port-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let port = |p: &str| {
+            let (home, data) = (t.join(p).join("home"), t.join(p).join("data"));
+            opencode_port(&home, &data).unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&std::fs::read(home.join(".config/opencode/service.json")).unwrap()).unwrap();
+            (v["port"].as_u64().unwrap(), v["password"].as_str().map(String::from))
+        };
+        let (a, _) = port("a");
+        assert!((20000..28000).contains(&a));
+        std::fs::write(t.join("a/home/.config/opencode/service.json"), r#"{"password":"x","port":49374}"#).unwrap();
+        assert_eq!(port("a"), (a, Some("x".into())));
+        assert_ne!(port("b").0, a);
+        std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn a_profiles_home_links_all_but_the_apps_own_entries() {
+        let t = std::env::temp_dir().join(format!("mp-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (real, home) = (t.join("real"), t.join("p").join("home"));
+        for d in [".ssh", ".devin", ".config/devin", ".config/gh", ".local/share/devin", ".local/share/fonts", "Library"] {
+            std::fs::create_dir_all(real.join(d)).unwrap();
+        }
+        std::fs::write(real.join(".devin/account"), "main").unwrap();
+        std::fs::write(real.join(".gitconfig"), "git").unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let entries = [".devin", ".config/devin", ".local/share/devin"];
+        link_one(&real.join(".config"), &home.join(".config")); // as an earlier version left it
+        for _ in 0..2 {
+            link_home(&home, &real, &entries).unwrap();
+            for shared in [".ssh", ".config/gh", ".local/share/fonts"] {
+                assert!(std::fs::symlink_metadata(home.join(shared)).unwrap().file_type().is_symlink(), "{shared}");
+            }
+            for own in entries {
+                assert!(std::fs::symlink_metadata(home.join(own)).unwrap().is_dir(), "{own}");
+                assert_eq!(std::fs::read_dir(home.join(own)).unwrap().count(), 0, "{own}");
+            }
+            assert!(home.join(".gitconfig").exists());
+            assert!(!home.join("Library").exists());
+        }
+        assert!(real.join(".config/gh").is_dir() && real.join(".devin/account").exists());
+        std::fs::remove_dir_all(&t).unwrap();
     }
 }

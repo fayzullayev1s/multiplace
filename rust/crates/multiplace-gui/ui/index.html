@@ -11,6 +11,7 @@
   <nav class="rail" data-tauri-drag-region aria-label="Main">
     <img src="logo.png" alt="" id="brandLogo">
     <button class="rb on" id="homeBtn" data-tip="apps" aria-current="page"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></button>
+    <button class="rb" id="chatsBtn" data-tip="convBtn"><svg viewBox="0 0 24 24"><path d="M5 6h14a1.5 1.5 0 0 1 1.5 1.500v8A1.5 1.5 0 0 1 19 17h-7l-4.5 3.500V17H5a1.5 1.5 0 0 1-1.5-1.500v-8A1.5 1.5 0 0 1 5 6z"/></svg></button>
     <button class="rb" id="advBtn" data-tip="backupRestore"><svg viewBox="0 0 24 24"><path d="M4 8.5 5.6 5h12.8L20 8.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18zM4 8.5h16M12 11.5v5M9.8 14.4l2.2 2.2 2.2-2.2"/></svg></button>
     <button class="rb" id="trashBtn" data-tip="trash"><svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.8 12.2h9.4L17.5 7M10.3 10.500v5.500M13.7 10.500v5.5"/></svg><span class="bdg" id="trashBadge" hidden></span></button>
     <span class="grow" data-tauri-drag-region></span>
@@ -33,7 +34,11 @@
           <button data-v="grid" data-tip="viewGrid"><svg viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.5"/></svg></button>
           <button data-v="list" data-tip="viewList"><svg viewBox="0 0 24 24"><path d="M9 6.500h11M9 12h11M9 17.500h11M4.5 6.500h.01M4.5 12h.01M4.5 17.500h.01"/></svg></button>
         </div>
-        <button class="btn primary" id="new" data-i18n="newClone">New clone</button>
+        <!-- One place, one size: each page's main button stands here, on its own page only. -->
+        <button class="btn primary" id="new" data-on="home" data-i18n="newClone">New clone</button>
+        <button class="btn" id="bRestore" data-on="tools" data-i18n="rsBtn">Restore…</button>
+        <button class="btn danger" id="trashEmpty" data-on="trash" data-i18n="emptyTrash">Empty Trash</button>
+        <button class="btn" id="sImport" data-on="transfer" data-i18n="importBtn">Import…</button>
       </div>
     </header>
 
@@ -64,7 +69,6 @@
 
       <section class="page" id="tools" hidden>
         <div class="phead"><button class="icon back" data-back data-tip="back"><svg viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></svg></button><h2 data-i18n="backupRestore">Backup &amp; Restore</h2>
-          <button class="btn" id="bRestore" data-i18n="restoreFrom">Restore from file…</button>
           <button class="icon" id="bRescan" data-tip="rescan"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-4.9M19 4v4h-4"/></svg></button></div>
         <p class="lead" data-i18n="backupNote"></p>
         <div class="hint pad" id="bStatus" role="status"></div>
@@ -77,19 +81,23 @@
       <!-- Trash: every deletion in the app is a move into here, so this is where "what did I delete?"
            is answered, where a profile comes back, and the only place anything is erased for good. -->
       <section class="page" id="trash" hidden>
-        <div class="phead"><button class="icon back" data-back data-tip="back"><svg viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></svg></button><h2 data-i18n="trash">Trash</h2>
-          <button class="btn danger" id="trashEmpty" data-i18n="emptyTrash">Empty Trash</button></div>
+        <div class="phead"><button class="icon back" data-back data-tip="back"><svg viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></svg></button><h2 data-i18n="trash">Trash</h2></div>
         <p class="lead" data-i18n="trashNote"></p>
         <div class="hint pad" id="trashStatus" role="status"></div>
         <div class="scroll"><div class="cards" id="trashList"></div></div>
       </section>
 
-      <!-- Chats of one app, copied between its clones. For Claude this needs the CLI (macOS only): the
-           id-minting and transcript duplication live there. Codex and Antigravity do without it. -->
+      <!-- The apps whose sessions can be moved, drawn like the apps list. Choosing one opens #transfer. -->
       <section class="page" id="sessions" hidden>
-        <div class="phead"><button class="icon back" data-back data-tip="back"><svg viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></svg></button><h2 id="sTitle">Claude Code sessions</h2>
-          <button class="btn" id="sImport" data-i18n="importFile">Import…</button></div>
-        <p class="lead" data-i18n="sessionsNote"></p>
+        <div class="phead"><button class="icon back" data-back data-tip="back"><svg viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></svg></button><h2 data-i18n="convBtn">Move sessions</h2></div>
+        <p class="lead" data-i18n="sessPick"></p>
+        <div class="scroll" id="sApps"></div>
+      </section>
+
+      <!-- Sessions of one app, copied between its clones. For Claude this needs the CLI (macOS only): the
+           id-minting and transcript duplication live there. Codex and Antigravity do without it. -->
+      <section class="page" id="transfer" hidden>
+        <div class="phead"><button class="icon back" data-back data-tip="back"><svg viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></svg></button><div class="hero" id="sHead"></div></div>
         <!-- Profile AND account on each side. One install can hold several account folders, and
              Claude shows only the signed-in one — so "main → main" is a real transfer, between them. -->
         <div class="xfer">
@@ -108,6 +116,8 @@
           <button class="btn primary" id="sTransfer" data-i18n="transfer">Transfer</button>
         </div>
       </section>
+      <!-- What an AI is doing through MCP: who, what, on which clone. -->
+      <div class="toast ai" id="aiToast" role="status" hidden><i aria-hidden="true"></i><span></span></div>
     </main>
 
     <footer>
@@ -126,7 +136,8 @@
   </div>
   <div class="menu" id="rowMenu"></div>
 
-  <!-- The only window that opens on top. Everything else is a page of the app. -->
+  <!-- Two windows open on top: Settings, and the question before anything is erased for good.
+       Everything else is a page of the app. -->
   <div class="backdrop" id="bdSettings">
     <div class="modal set" role="dialog" aria-modal="true" aria-labelledby="setTitle">
       <div class="setHead"><h2 id="setTitle" data-i18n="settings">Settings</h2><button class="icon" id="sClose" data-tip="close"><svg viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></svg></button></div>
@@ -134,8 +145,17 @@
         <div class="setRow"><span data-i18n="theme">Theme</span><button class="pick" id="themePick" aria-haspopup="menu"></button></div>
         <div class="setRow"><span data-i18n="language">Language</span><button class="pick" id="langPick" aria-haspopup="menu"></button></div>
         <div class="setRow"><span class="txt"><span data-i18n="storage">Profile storage</span><small class="selectable" id="rootPath"></small></span><button class="btn" id="rootOpen" data-i18n="open">Open</button></div>
+        <div class="setRow"><span class="txt"><span data-i18n="aiTitle">Control with AI</span><small data-i18n="aiNote"></small></span><button class="pick" id="aiPick" aria-haspopup="menu" data-i18n="aiConnect">Connect</button></div>
         <div class="setRow"><span class="txt"><span id="verLine"></span><small id="updMsg"></small></span><button class="btn" id="chkUpd" data-i18n="checkUpd">Check for updates</button></div>
       </div>
+    </div>
+  </div>
+
+  <div class="backdrop" id="bdAsk">
+    <div class="modal ask" role="alertdialog" aria-modal="true" aria-labelledby="askTitle" aria-describedby="askBody">
+      <h2 id="askTitle"></h2>
+      <p id="askBody"></p>
+      <div class="askFoot"><button class="btn" id="askNo" data-i18n="cancel">Cancel</button><button class="btn danger" id="askYes"></button></div>
     </div>
   </div>
 

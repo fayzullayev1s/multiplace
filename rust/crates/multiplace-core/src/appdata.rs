@@ -51,6 +51,11 @@ fn home() -> Result<PathBuf, Error> {
     directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()).ok_or(Error::NoHome)
 }
 
+/// Apps whose folders carry another name: (app, its data folder, its folder in the home directory).
+/// DeepSeek Harness keeps web data in `@deepseek-ai/dsh-desktop` and the sign-in in `~/.dsh`; read on
+/// a Mac with 0.3.0-rc.4, 2026-12-19.
+const OTHER_NAMES: &[(&str, &str, &str)] = &[("DeepSeek Harness", "@deepseek-ai", ".dsh")];
+
 /// Directories an app of this name might own. Existence is checked by the caller.
 fn candidates(app: &str) -> Result<Vec<PathBuf>, Error> {
     let h = home()?;
@@ -73,6 +78,18 @@ fn candidates(app: &str) -> Result<Vec<PathBuf>, Error> {
     // CLI-style apps keep everything in a home dotfolder instead (~/.codex, ~/.claude)
     let slug = app.to_lowercase().replace(' ', "");
     v.push(h.join(format!(".{slug}")));
+    for (_, folder, dot) in OTHER_NAMES.iter().filter(|(name, ..)| name.eq_ignore_ascii_case(app)) {
+        // the app's web data sits beside the folders above, under the other name
+        let roots: Vec<PathBuf> = if cfg!(target_os = "macos") {
+            vec![h.join("Library/Application Support")]
+        } else if cfg!(target_os = "windows") {
+            ["APPDATA", "LOCALAPPDATA"].iter().filter_map(|k| std::env::var(k).ok()).map(PathBuf::from).collect()
+        } else {
+            vec![h.join(".config")]
+        };
+        v.extend(roots.into_iter().map(|r| r.join(folder)));
+        v.push(h.join(dot));
+    }
     Ok(v)
 }
 
@@ -149,6 +166,7 @@ pub fn session_files(dir: &Path) -> Vec<PathBuf> {
     const NAMES: &[&str] = &[
         "Cookies", "Cookies-journal", "cookies.sqlite", "Local State", "Local Storage",
         "Session Storage", "IndexedDB", "Network", "tdata",
+        ".credentials.yaml", // DeepSeek Harness: ~/.dsh/.credentials.yaml
     ];
     // Breadth-first, with a hard ceiling on directories opened.
     //
@@ -284,7 +302,7 @@ pub fn evidence_for(app: &str) -> Result<Evidence, Error> {
         // a credential file in a home dotfolder is the strongest signal, but only reached when the
         // app's own data dir showed nothing — ~/.claude belongs to Claude Code, not the desktop app
         if best == Evidence::None {
-            for name in ["auth.json", "credentials.json", "token.json", ".credentials"] {
+            for name in ["auth.json", "credentials.json", "token.json", ".credentials", ".credentials.yaml"] {
                 if d.join(name).exists() {
                     return Ok(Evidence::AccountFile);
                 }
@@ -323,7 +341,10 @@ pub fn installed() -> Result<Vec<AppData>, Error> {
             if !e.path().is_dir() {
                 continue;
             }
-            let Some(name) = e.file_name().to_str().map(|s| s.to_string()) else { continue };
+            let Some(mut name) = e.file_name().to_str().map(|s| s.to_string()) else { continue };
+            if let Some((app, ..)) = OTHER_NAMES.iter().find(|(_, folder, _)| *folder == name) {
+                name = app.to_string(); // one app, one row, under the name people know
+            }
             if name.starts_with('.') || names.contains(&name) {
                 continue;
             }

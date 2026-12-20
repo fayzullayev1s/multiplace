@@ -30,7 +30,7 @@
   <img src="docs/img/main.png" alt="The main window: every app and its clones" width="820">
 </p>
 <p align="center">
-  <img src="docs/img/chats.png" alt="Copying chats from the main app to a clone" width="820">
+  <img src="docs/img/chats.png" alt="Copying sessions from the main app to a clone" width="820">
 </p>
 
 ```console
@@ -74,6 +74,7 @@ Google Chrome      work                   stopped
 - [Compatibility](#compatibility)
 - [Project status](#project-status)
 - [Installing](#installing)
+- [Control with AI](#control-with-ai)
 - [Building from source](#building-from-source)
 - [Repository layout](#repository-layout)
 - [Testing](#testing)
@@ -139,15 +140,16 @@ by any flag, and MultiPlace reports those as unsupported rather than failing qui
 | **Login sessions** | Save and restore just the login — kilobytes, not gigabytes — for any installed app, including ones that cannot be profiled at all |
 | **Session reporting** | `session-check` shows what session data an app holds, which **sites** its cookies belong to, and whether any of it would survive a move to another Mac |
 | **Claude Code sessions** | Copy chosen sessions between profiles as a true copy — new session ids and a duplicated transcript — because transcripts live outside the profile and sharing one is a live-session collision |
-| **Codex and Antigravity chats** | Copy chosen chats from the main app to a clone, back, or between clones. Reads only what is stored on this computer; the originals are never changed, and a chat already there is left alone |
-| **Desktop app** | A Tauri window on macOS, Windows and Linux: every app with its clones, several clones at once, launch/stop, rename, copy, delete, backup and restore. English, O'zbek and Russian; dark, light or system theme |
+| **Codex, Antigravity, Grok Build, DeepSeek Harness, Hermes and OpenCode sessions** | Copy chosen sessions from the main app to a clone, back, or between clones. Reads only what is stored on this computer; the originals are never changed, and a session already there is left alone |
+| **Desktop app** | A Tauri window on macOS, Windows and Linux: every app with its clones, several clones at once, launch/stop, rename, copy, delete, backup and restore. Eight languages: O'zbekcha, Русский, English, Français, Deutsch, 中文, العربية and Español; dark, light or system theme |
+| **Control with AI (MCP)** | Any AI that speaks MCP can list, create, launch, stop, rename and trash clones and copy sessions, and the window shows each step as it happens. See [Control with AI](#control-with-ai) |
 | **Portable core** | `multiplace-core` carries profiles, process matching, app-data discovery and the archive format; `multiplace-cli` exposes `new · launch · list · stop · where`. One codebase for all three platforms |
-| **Safety** | Type-to-confirm deletes, staged Trash instead of `rm`, a containment guard that refuses any path outside MultiPlace's own root, and graceful quit that never force-kills |
+| **Safety** | Deleted clones go to MultiPlace's own Trash; erasing one for good is always confirmed first; a containment guard that refuses any path outside MultiPlace's own root, and graceful quit that never force-kills |
 
 ### Not built yet
 
 Claude Code session transfer and app export/import are still macOS-only, in the shell tool. Copying
-Codex and Antigravity chats has been tested on macOS only. Signed
+Codex, Antigravity, Grok Build, DeepSeek Harness, Hermes and OpenCode sessions has been tested on macOS only. Signed
 and notarised macOS builds need a paid Apple Developer ID. The macOS `.app` bundle is ad-hoc signed
 and the Windows installer is unsigned, so both warn on first run.
 
@@ -185,9 +187,13 @@ A few consequences worth stating plainly:
 - **`open -n` is a macOS-only workaround.** Launch Services would otherwise focus the running copy
   instead of starting a second one. Windows and Linux have no such rule — running the binary again
   is enough.
-- **`HOME` is only a partial lever.** Cocoa and Chromium ignore it, so it cannot replace the flag.
-  But the login Keychain and `~/.gemini` are found through it, which is how an Antigravity clone gets
-  its own sign-in. Codex has its own variable for the same purpose, `CODEX_HOME`.
+- **Some apps keep their account outside the flag's folder**, in a dotfolder such as `~/.kiro`. Where
+  the app has a variable of its own for that folder, MultiPlace sets it: `CODEX_HOME`, `DSH_HOME`,
+  `HERMES_HOME`, `KIMI_CODE_HOME`, `FACTORY_HOME_OVERRIDE`, `GOOSE_PATH_ROOT`. The others get a home
+  folder of their own inside the clone, through `HOME` and, for Cocoa, which ignores `HOME`,
+  `CFFIXED_USER_HOME`. Everything else in that home is a link to the real one, so the clone still
+  finds your projects, `~/.ssh` and `~/.gitconfig`. GitHub Copilot and OpenCode are native and ignore
+  the flag; that home alone separates them.
 - **Profile matching is on the exact flag value.** A profile named `work` is a prefix of `work2`,
   and a substring match reports a stopped profile as running. Both the bash and Rust
   implementations compare the whole value, and there is a regression test pinning it.
@@ -203,8 +209,8 @@ Verified on macOS. Every verdict below came from actually running the app.
 
 | Status | Apps |
 |---|---|
-| **Supported** | Claude · Notion · Notion Calendar · GitHub Desktop · Visual Studio Code · Antigravity (macOS only) · Antigravity IDE · ChatGPT (with Codex; tested on macOS) · OpenMTP · Google Chrome · Firefox · Telegram Desktop |
-| **Unsupported** | Gemini and ChatGPT Classic (native, no isolation lever) · Telegram for macOS (sandboxed — its container is keyed to the bundle id and cannot be redirected) · HDRezka-Client (overrides its own `userData` path in code, so the flag is ignored) |
+| **Supported** | Claude · Notion · Notion Calendar · GitHub Desktop · Visual Studio Code · Antigravity (macOS only) · Antigravity IDE · ChatGPT (with Codex; tested on macOS) · Grok Build (formerly Cursor; tested on macOS) · DeepSeek Harness (tested on macOS) · Hermes (tested on macOS) · Kimi Code · ZCode · Factory · Goose · Qoder · QoderWork · Trae · Devin · Kiro · GitHub Copilot · OpenCode (these eleven tested on macOS) · OpenMTP · Google Chrome · Firefox · Telegram Desktop |
+| **Unsupported** | Zed and Cline (a second copy closes itself) · Warp (its database is in a macOS group container that every copy shares) · Gemini and ChatGPT Classic (native, no isolation lever) · Telegram for macOS (sandboxed — its container is keyed to the bundle id and cannot be redirected) · HDRezka-Client (overrides its own `userData` path in code, so the flag is ignored) |
 | **Untested** | anything `scan` discovers — run `multiplace probe <app>` and it records the result |
 
 Backup and login-session commands work for **any** installed app that holds a session, including
@@ -214,8 +220,8 @@ every app in the unsupported row.
 
 ## Project status
 
-Working and in daily use on macOS. Windows and Linux are implemented but **unproven on real
-hardware**.
+Working and in daily use on macOS. The desktop app was tested on Windows 11 and Ubuntu (ARM64) on
+2026-12-20 with the AI coding apps listed in the release notes.
 
 | Area | State |
 |---|---|
@@ -225,10 +231,10 @@ hardware**.
 | Login-session save and restore | Complete |
 | Export / import of any app's local data | Complete |
 | Rust portable core and CLI | `new · launch · list · stop · where` complete — **verified by CI on Windows and Linux** |
-| Windows (`multiplace.ps1`) | Profile commands only, **never executed on Windows** |
+| Windows (`multiplace.ps1`) | Profile commands only; `new`, `launch`, `list`, `stop`, `clone`, `rename` tried on Windows 11 in PowerShell 5.1 |
 | Linux (`multiplace` bash) | Implemented from verified patterns, **never executed on Linux** |
 | Cross-platform CI | Green on Windows and Linux; skips the GUI test on macOS runners — see below |
-| Desktop app (Tauri) | macOS, Windows and Linux: clones, backup and restore, Trash. Claude session transfer is macOS only; copying Codex and Antigravity chats is tested on macOS |
+| Desktop app (Tauri) | macOS, Windows and Linux: clones, backup and restore, Trash. Claude session transfer is macOS only; copying Codex, Antigravity, Grok Build, DeepSeek Harness, Hermes and OpenCode sessions is tested on macOS |
 
 **What is actually verified, and by what.** The Rust CLI is exercised on every push by a CI job that
 launches a real Chromium app, asserts it wrote into the isolated profile, asserts a prefix-named
@@ -334,6 +340,30 @@ powershell -ExecutionPolicy Bypass -File .\multiplace.ps1 doctor
 
 ---
 
+## Control with AI
+
+MultiPlace is its own MCP server: an AI app starts the same program with the word `mcp` and talks to
+it over stdin and stdout. Nothing more to install, no open port, the same on macOS, Windows and Linux.
+
+In MultiPlace open **Settings → Control with AI → Connect** and choose your AI app; the text to paste
+is copied with the right path in it. On a Mac it looks like this:
+
+```bash
+claude mcp add --scope user multiplace -- "/Applications/MultiPlace.app/Contents/MacOS/multiplace-gui" mcp
+codex mcp add multiplace -- "/Applications/MultiPlace.app/Contents/MacOS/multiplace-gui" mcp
+```
+
+```json
+{ "mcpServers": { "multiplace": { "command": "/Applications/MultiPlace.app/Contents/MacOS/multiplace-gui", "args": ["mcp"] } } }
+```
+
+A local model needs an app around it that speaks MCP and can start a local server (LM Studio, for
+example): a model runner such as Ollama or MLX alone has no tools to call.
+
+What the AI does is visible: the first change opens the MultiPlace window if it is closed, and a line
+there says who does what, on that clone's page. What it cannot do: erase anything for good (a clone
+goes to the Trash and can come back), force an app to quit, or write files that hold a login.
+
 ## Building from source
 
 Only the Rust core and the macOS app have a build step.
@@ -355,7 +385,7 @@ plain `swiftc` — no Xcode project — installs it to `~/Applications`, and lay
 
 ```
 multiplace                 the macOS/Linux CLI — 27 commands, one bash file
-multiplace.ps1             the Windows CLI — profile commands only, unproven
+multiplace.ps1             the Windows CLI — profile commands only
 app/MultiPlace.swift       the earlier menu bar app (AppKit), no longer shipped
 app/build.sh             swiftc build + DMG layout, no Xcode required
 app/make-assets.swift    icon and DMG background, drawn with CoreGraphics
