@@ -1,0 +1,19 @@
+{
+  "productName": "MultiProapp Menu Bar",
+  "identifier": "com.multiproapp.menubar",
+  "app": {
+    "windows": []
+  },
+  "bundle": {
+    "macOS": {
+      "infoPlist": "Info.menubar.plist"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/fayzullayev1s/multiproapp/releases/latest/download/latest-menubar.json"
+      ]
+    }
+  }
+}

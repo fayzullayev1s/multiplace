@@ -2374,33 +2374,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "multiplace-cli"
-version = "0.5.0"
+name = "multiproapp-cli"
+version = "0.6.0"
 dependencies = [
- "multiplace-core",
+ "multiproapp-core",
 ]
 
 [[package]]
-name = "multiplace-core"
-version = "0.5.0"
+name = "multiproapp-core"
+version = "0.6.0"
 dependencies = [
  "directories",
+ "flate2",
  "junction",
  "rusqlite",
  "serde",
  "serde_json",
  "sysinfo",
+ "tar",
  "thiserror 2.0.20",
  "windows-sys 0.61.2",
  "zip 2.4.2",
 ]
 
 [[package]]
-name = "multiplace-gui"
-version = "0.5.0"
+name = "multiproapp-gui"
+version = "0.6.0"
 dependencies = [
  "chrono",
- "multiplace-core",
+ "multiproapp-core",
  "objc2",
  "objc2-foundation",
  "serde",

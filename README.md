@@ -1,4 +1,4 @@
-<h1 align="center">MultiPlace</h1>
+<h1 align="center">MultiProapp</h1>
 
 <p align="center">
   <b>Run several independent profiles of the same desktop app — separate logins, cookies and
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fayzullayev1s/multiplace/releases/latest"><b>Download the latest version</b></a>
+  <a href="https://github.com/fayzullayev1s/multiproapp/releases/latest"><b>Download the latest version</b></a>
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@
 ---
 
 <p align="center">
-  <img src="app/assets/icon_1024.png" alt="MultiPlace" width="128">
+  <img src="app/assets/icon_1024.png" alt="MultiProapp" width="128">
 </p>
 
 <p align="center">
@@ -34,30 +34,30 @@
 </p>
 
 ```console
-$ multiplace new "Google Chrome" work
+$ multiproapp new "Google Chrome" work
 created Google Chrome/work
-  ~/Library/Application Support/MultiPlace/Profiles/Google Chrome/work
-launch it:  multiplace launch "Google Chrome" "work"
+  ~/Library/Application Support/MultiProapp/Profiles/Google Chrome/work
+launch it:  multiproapp launch "Google Chrome" "work"
 
-$ multiplace launch "Google Chrome" work
+$ multiproapp launch "Google Chrome" work
 launched Google Chrome/work
 
-$ multiplace list
+$ multiproapp list
 APP                PROFILE                STATE
 Google Chrome      personal               stopped
 Google Chrome      work                   running
 
-$ multiplace stop "Google Chrome" work
+$ multiproapp stop "Google Chrome" work
 Google Chrome/work stopped
 
-$ multiplace list
+$ multiproapp list
 APP                PROFILE                STATE
 Google Chrome      personal               stopped
 Google Chrome      work                   stopped
 ```
 
 <p align="center">
-  <sub>Not a mock-up — real output from <code>multiplace</code> against a real Chrome install. The
+  <sub>Not a mock-up — real output from <code>multiproapp</code> against a real Chrome install. The
   author's own everyday Chrome was running throughout and was still running afterwards: profiles are
   matched on the whole <code>--user-data-dir</code> value, so stopping one never reaches another
   instance.</sub>
@@ -67,8 +67,8 @@ Google Chrome      work                   stopped
 
 ## Contents
 
-- [What MultiPlace is](#what-multiplace-is)
-- [What MultiPlace is not](#what-multiplace-is-not)
+- [What MultiProapp is](#what-multiproapp-is)
+- [What MultiProapp is not](#what-multiproapp-is-not)
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Compatibility](#compatibility)
@@ -83,9 +83,9 @@ Google Chrome      work                   stopped
 
 ---
 
-## What MultiPlace is
+## What MultiProapp is
 
-MultiPlace gives one installed application several independent identities. A second Claude account,
+MultiProapp gives one installed application several independent identities. A second Claude account,
 a work Notion beside a personal one, three Chrome profiles that are genuinely three browsers —
 each with its own login, cookies, local storage and settings, all from the single copy of the app
 already on your machine.
@@ -96,10 +96,10 @@ the **login session**, so that reinstalling an app does not mean signing in to e
 Three properties shape every decision in it:
 
 **The app is never modified.** No binary patching, no re-signing, no injected libraries, no copied
-bundles. MultiPlace launches the app you already have with one extra command-line flag. That is the
+bundles. MultiProapp launches the app you already have with one extra command-line flag. That is the
 whole mechanism, and it is why an app update never breaks a profile.
 
-**Credential stores are never touched.** MultiPlace does not read, write, export or decrypt anything
+**Credential stores are never touched.** MultiProapp does not read, write, export or decrypt anything
 in the macOS Keychain or Windows Credential Manager. This is a deliberate limit with a visible
 consequence — logins do not travel to another machine — and the tool says so rather than pretending
 otherwise.
@@ -108,7 +108,7 @@ otherwise.
 that do not work say why. Gemini is listed as unsupported because deleting every one of its session
 files left it still signed in; that is a measurement, not an assumption.
 
-## What MultiPlace is not
+## What MultiProapp is not
 
 It is **not a sandbox and not a security boundary.** Profiles run as the same user, with the same
 Keychain and the same TCC permission grants. They isolate *sessions*, not *privileges*. A profile
@@ -121,7 +121,7 @@ the service's terms, not for this tool.
 
 It does **not work for every app** — see [Compatibility](#compatibility). Sandboxed apps, native
 apps with no web layer, and apps that override their own data directory in code cannot be profiled
-by any flag, and MultiPlace reports those as unsupported rather than failing quietly.
+by any flag, and MultiProapp reports those as unsupported rather than failing quietly.
 
 ---
 
@@ -139,17 +139,19 @@ by any flag, and MultiPlace reports those as unsupported rather than failing qui
 | **App backup** | Archive an app's real local data and restore it. Restores **merge** rather than replace, and anything they displace is staged to a recoverable Trash first |
 | **Login sessions** | Save and restore just the login — kilobytes, not gigabytes — for any installed app, including ones that cannot be profiled at all |
 | **Session reporting** | `session-check` shows what session data an app holds, which **sites** its cookies belong to, and whether any of it would survive a move to another Mac |
-| **Claude Code sessions** | Copy chosen sessions between profiles as a true copy — new session ids and a duplicated transcript — because transcripts live outside the profile and sharing one is a live-session collision |
-| **Codex, Antigravity, Grok Build, DeepSeek Harness, Hermes and OpenCode sessions** | Copy chosen sessions from the main app to a clone, back, or between clones. Reads only what is stored on this computer; the originals are never changed, and a session already there is left alone |
+| **Claude Code sessions** | Copy chosen sessions between profiles on macOS, Windows and Linux as a true copy — new session ids and a duplicated transcript — because transcripts live outside the profile and sharing one is a live-session collision |
+| **Codex, Antigravity, Grok Build, DeepSeek Harness, Hermes, OpenCode, Goose, Kimi Code and Factory sessions** | Copy chosen sessions from the main app to a clone, back, or between clones. Reads only what is stored on this computer; the originals are never changed, and a session already there is left alone |
 | **Desktop app** | A Tauri window on macOS, Windows and Linux: every app with its clones, several clones at once, launch/stop, rename, copy, delete, backup and restore. Eight languages: O'zbekcha, Русский, English, Français, Deutsch, 中文, العربية and Español; dark, light or system theme |
 | **Control with AI (MCP)** | Any AI that speaks MCP can list, create, launch, stop, rename and trash clones and copy sessions, and the window shows each step as it happens. See [Control with AI](#control-with-ai) |
-| **Portable core** | `multiplace-core` carries profiles, process matching, app-data discovery and the archive format; `multiplace-cli` exposes `new · launch · list · stop · where`. One codebase for all three platforms |
-| **Safety** | Deleted clones go to MultiPlace's own Trash; erasing one for good is always confirmed first; a containment guard that refuses any path outside MultiPlace's own root, and graceful quit that never force-kills |
+| **Portable core** | `multiproapp-core` carries profiles, process matching, app-data discovery and the archive format; `multiproapp-cli` exposes `new · launch · list · stop · where`. One codebase for all three platforms |
+| **Safety** | Deleted clones go to MultiProapp's own Trash; erasing one for good is always confirmed first; a containment guard that refuses any path outside MultiProapp's own root, and graceful quit that never force-kills |
 
 ### Not built yet
 
-Claude Code session transfer and app export/import are still macOS-only, in the shell tool. Copying
-Codex, Antigravity, Grok Build, DeepSeek Harness, Hermes and OpenCode sessions has been tested on macOS only. Signed
+App export/import is still macOS-only, in the shell tool. Copying sessions was tested with the real
+programs of Goose and Factory on macOS, Windows and Linux, and of Kimi Code on macOS and Windows. For
+Claude, Codex, Antigravity, Grok Build, DeepSeek Harness, Hermes and OpenCode the real app was tried on
+macOS only; on Windows and Linux the same code passes its automatic tests. Signed
 and notarised macOS builds need a paid Apple Developer ID. The macOS `.app` bundle is ad-hoc signed
 and the Windows installer is unsigned, so both warn on first run.
 
@@ -159,14 +161,14 @@ and the Windows installer is unsigned, so both warn on first run.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  MultiPlace.app           the desktop window (Tauri 2)      │
-│  MultiPlace Menu Bar.app  the same UI from the menu bar     │
+│  MultiProapp.app           the desktop window (Tauri 2)      │
+│  MultiProapp Menu Bar.app  the same UI from the menu bar     │
 └───────────────────────────────┬──────────────────────────────┘
                                 │ never touches profiles directly
 ┌───────────────────────────────▼──────────────────────────────┐
-│  multiplace  (bash)      27 commands — macOS only              │
-│  rust/multiplace-gui     the desktop window (Tauri 2)          │
-│  rust/multiplace-cli     new · launch · list · stop · where    │
+│  multiproapp  (bash)      27 commands — macOS only           │
+│  rust/multiproapp-gui     the desktop window (Tauri 2)       │
+│  rust/multiproapp-cli     new · launch · list · stop · where │
 └───────────────┬──────────────────────────────┬───────────────┘
 ┌───────────────▼──────────────┐ ┌─────────────▼───────────────┐
 │  the launch lever            │ │  the data layer              │
@@ -188,7 +190,7 @@ A few consequences worth stating plainly:
   instead of starting a second one. Windows and Linux have no such rule — running the binary again
   is enough.
 - **Some apps keep their account outside the flag's folder**, in a dotfolder such as `~/.kiro`. Where
-  the app has a variable of its own for that folder, MultiPlace sets it: `CODEX_HOME`, `DSH_HOME`,
+  the app has a variable of its own for that folder, MultiProapp sets it: `CODEX_HOME`, `DSH_HOME`,
   `HERMES_HOME`, `KIMI_CODE_HOME`, `FACTORY_HOME_OVERRIDE`, `GOOSE_PATH_ROOT`. The others get a home
   folder of their own inside the clone, through `HOME` and, for Cocoa, which ignores `HOME`,
   `CFFIXED_USER_HOME`. Everything else in that home is a link to the real one, so the clone still
@@ -211,7 +213,7 @@ Verified on macOS. Every verdict below came from actually running the app.
 |---|---|
 | **Supported** | Claude · Notion · Notion Calendar · GitHub Desktop · Visual Studio Code · Antigravity (macOS only) · Antigravity IDE · ChatGPT (with Codex; tested on macOS) · Grok Build (formerly Cursor; tested on macOS) · DeepSeek Harness (tested on macOS) · Hermes (tested on macOS) · Kimi Code · ZCode · Factory · Goose · Qoder · QoderWork · Trae · Devin · Kiro · GitHub Copilot · OpenCode (these eleven tested on macOS) · OpenMTP · Google Chrome · Firefox · Telegram Desktop |
 | **Unsupported** | Zed and Cline (a second copy closes itself) · Warp (its database is in a macOS group container that every copy shares) · Gemini and ChatGPT Classic (native, no isolation lever) · Telegram for macOS (sandboxed — its container is keyed to the bundle id and cannot be redirected) · HDRezka-Client (overrides its own `userData` path in code, so the flag is ignored) |
-| **Untested** | anything `scan` discovers — run `multiplace probe <app>` and it records the result |
+| **Untested** | anything `scan` discovers — run `multiproapp probe <app>` and it records the result |
 
 Backup and login-session commands work for **any** installed app that holds a session, including
 every app in the unsupported row.
@@ -231,10 +233,10 @@ Working and in daily use on macOS. The desktop app was tested on Windows 11 and 
 | Login-session save and restore | Complete |
 | Export / import of any app's local data | Complete |
 | Rust portable core and CLI | `new · launch · list · stop · where` complete — **verified by CI on Windows and Linux** |
-| Windows (`multiplace.ps1`) | Profile commands only; `new`, `launch`, `list`, `stop`, `clone`, `rename` tried on Windows 11 in PowerShell 5.1 |
-| Linux (`multiplace` bash) | Implemented from verified patterns, **never executed on Linux** |
+| Windows (`multiproapp.ps1`) | Profile commands only; `new`, `launch`, `list`, `stop`, `clone`, `rename` tried on Windows 11 in PowerShell 5.1 |
+| Linux (`multiproapp` bash) | Implemented from verified patterns, **never executed on Linux** |
 | Cross-platform CI | Green on Windows and Linux; skips the GUI test on macOS runners — see below |
-| Desktop app (Tauri) | macOS, Windows and Linux: clones, backup and restore, Trash. Claude session transfer is macOS only; copying Codex, Antigravity, Grok Build, DeepSeek Harness, Hermes and OpenCode sessions is tested on macOS |
+| Desktop app (Tauri) | macOS, Windows and Linux: clones, backup and restore, Trash, copying sessions (what was tried where is under [Not built yet](#not-built-yet)) |
 
 **What is actually verified, and by what.** The Rust CLI is exercised on every push by a CI job that
 launches a real Chromium app, asserts it wrote into the isolated profile, asserts a prefix-named
@@ -258,12 +260,12 @@ That hang also produced a product fix: `launch()` no longer waits on `open` inde
 after 30 seconds and reports a stuck LaunchServices, which a user with a wedged window server would
 have wanted too.
 
-**Tested on a real Windows machine, not only CI.** A Windows 11 VM ran the shipped `multiplace.exe`
+**Tested on a real Windows machine, not only CI.** A Windows 11 VM ran the shipped `multiproapp.exe`
 and confirmed: the profile directory is written, the profile is reported as running, and a
 prefix-named sibling (`work` vs `work2`) is correctly reported as stopped. Two bugs came out of it
 that CI could not have found, both in `launch`:
 
-- the child inherited multiplace's stdio, so the browser held its launcher's handles — over SSH that
+- the child inherited multiproapp's stdio, so the browser held its launcher's handles — over SSH that
   hung the connection for ten minutes;
 - nulling the stdio was not enough, because on Windows a child stays attached to its parent's
   **console** and a shell waits on that console's process tree. `DETACHED_PROCESS` fixed it.
@@ -274,14 +276,12 @@ SSH has none — an SSH session runs in a separate window station — so stop ca
 `MainWindowHandle` read over SSH always reads 0 even when a window exists, which makes the condition
 unmeasurable remotely too. The CI job's stop assertion passes, but for the same reason it is not
 evidence about a normal desktop. Running `scripts/test-windows.ps1` from a real desktop session is
-what will settle it; until then, treat Windows `stop` as unverified. multiplace never force-kills, so
+what will settle it; until then, treat Windows `stop` as unverified. multiproapp never force-kills, so
 the failure mode is a message telling you to quit the app yourself — not lost data.
 
 Two further limits. What CI verifies is the **Rust** CLI — the bash tool with its 27 commands is
-macOS-only in practice and has no automated suite. And `multiplace.ps1` is a separate implementation
-that **does not parse under PowerShell**: its first execution ever, on that same VM, failed at
-`multiplace.ps1:186` with "The '<' operator is reserved for future use". It has never worked, and the
-README should not have implied otherwise.
+macOS-only in practice and has no automated suite. And `multiproapp.ps1` is a separate implementation
+with the profile commands only; it could not be started at all before 0.5.0.
 
 ---
 
@@ -292,36 +292,36 @@ version number.
 
 | File | What it is for |
 |---|---|
-| `MultiPlace_X.Y.Z_aarch64.dmg` | macOS (Apple Silicon): the desktop app |
-| `MultiPlace-MenuBar-X.Y.Z.dmg` | macOS: the menu bar app |
-| `MultiPlace_X.Y.Z_x64-setup.exe` | Windows x64: installer |
-| `MultiPlace.exe` | Windows x64: portable, no install (does not update itself) |
-| `MultiPlace_X.Y.Z_amd64.AppImage` | Linux x86_64 |
-| `MultiPlace_X.Y.Z_aarch64.AppImage` | Linux ARM64 |
-| `MultiPlace_X.Y.Z_aarch64.app.tar.gz` | Automatic update for macOS. Not for manual download |
-| `MultiPlace-MenuBar_X.Y.Z_aarch64.app.tar.gz` | Automatic update for the macOS menu bar app. Not for manual download |
+| `MultiProapp_X.Y.Z_aarch64.dmg` | macOS (Apple Silicon): the desktop app |
+| `MultiProapp-MenuBar-X.Y.Z.dmg` | macOS: the menu bar app |
+| `MultiProapp_X.Y.Z_x64-setup.exe` | Windows x64: installer |
+| `MultiProapp.exe` | Windows x64: portable, no install (does not update itself) |
+| `MultiProapp_X.Y.Z_amd64.AppImage` | Linux x86_64 |
+| `MultiProapp_X.Y.Z_aarch64.AppImage` | Linux ARM64 |
+| `MultiProapp_X.Y.Z_aarch64.app.tar.gz` | Automatic update for macOS. Not for manual download |
+| `MultiProapp-MenuBar_X.Y.Z_aarch64.app.tar.gz` | Automatic update for the macOS menu bar app. Not for manual download |
 | `latest.json` | Automatic update index for the desktop app, all systems. Not for manual download |
 | `latest-menubar.json` | Automatic update index for the menu bar app. Not for manual download |
 
 The last four files are there for the built-in updaters. A macOS app cannot update itself from a
 `.dmg`, so it downloads the `.app.tar.gz` instead; the two `.json` files tell every installed copy
-which version is newest and where to get it. To install MultiPlace, use one of the first six files.
+which version is newest and where to get it. To install MultiProapp, use one of the first six files.
 
-**macOS.** Download the DMG from [Releases](../../releases), drag MultiPlace to Applications, then
+**macOS.** Download the DMG from [Releases](../../releases), drag MultiProapp to Applications, then
 right-click → **Open** → **Open** on first launch (the build is ad-hoc signed, so Gatekeeper warns
 once). For the CLI:
 
 ```bash
-./multiplace install-stub
+./multiproapp install-stub
 ```
 
 That puts a small self-locating stub on your `PATH`. The stub records where the real script lives
 and re-finds it through the OS file index if the folder is ever moved, so moving or renaming the
 project directory does not break the command.
 
-**Windows.** Download `MultiPlace_X.Y.Z_x64-setup.exe` from [Releases](../../releases) and run it —
-that is what puts MultiPlace in the Start Menu, with an uninstaller in Add or Remove Programs. A
-portable `MultiPlace.exe` is also published for people who would rather not install anything; a bare
+**Windows.** Download `MultiProapp_X.Y.Z_x64-setup.exe` from [Releases](../../releases) and run it —
+that is what puts MultiProapp in the Start Menu, with an uninstaller in Add or Remove Programs. A
+portable `MultiProapp.exe` is also published for people who would rather not install anything; a bare
 executable is registered nowhere by Windows, so it has an **＋ Start Menu** button in the UI that
 creates the shortcut on request.
 
@@ -329,38 +329,38 @@ Verified on a real Windows 11 machine: the Start Menu entry appears after instal
 placed among the profiles survived a silent uninstall — the uninstaller removes what it installed,
 not the directory tree it shares with the profile data.
 
-The command-line `multiplace.exe` is a separate, smaller download for scripting. No build step and no
-installer — `multiplace.ps1` runs on the PowerShell already in
+The command-line `multiproapp.exe` is a separate, smaller download for scripting. No build step and no
+installer — `multiproapp.ps1` runs on the PowerShell already in
 Windows. Read [`WINDOWS.md`](WINDOWS.md) first; it lists what is
 implemented and what has never been exercised.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\multiplace.ps1 doctor
+powershell -ExecutionPolicy Bypass -File .\multiproapp.ps1 doctor
 ```
 
 ---
 
 ## Control with AI
 
-MultiPlace is its own MCP server: an AI app starts the same program with the word `mcp` and talks to
+MultiProapp is its own MCP server: an AI app starts the same program with the word `mcp` and talks to
 it over stdin and stdout. Nothing more to install, no open port, the same on macOS, Windows and Linux.
 
-In MultiPlace open **Settings → Control with AI → Connect** and choose your AI app; the text to paste
+In MultiProapp open **Settings → Control with AI → Connect** and choose your AI app; the text to paste
 is copied with the right path in it. On a Mac it looks like this:
 
 ```bash
-claude mcp add --scope user multiplace -- "/Applications/MultiPlace.app/Contents/MacOS/multiplace-gui" mcp
-codex mcp add multiplace -- "/Applications/MultiPlace.app/Contents/MacOS/multiplace-gui" mcp
+claude mcp add --scope user multiproapp -- "/Applications/MultiProapp.app/Contents/MacOS/multiproapp-gui" mcp
+codex mcp add multiproapp -- "/Applications/MultiProapp.app/Contents/MacOS/multiproapp-gui" mcp
 ```
 
 ```json
-{ "mcpServers": { "multiplace": { "command": "/Applications/MultiPlace.app/Contents/MacOS/multiplace-gui", "args": ["mcp"] } } }
+{ "mcpServers": { "multiproapp": { "command": "/Applications/MultiProapp.app/Contents/MacOS/multiproapp-gui", "args": ["mcp"] } } }
 ```
 
 A local model needs an app around it that speaks MCP and can start a local server (LM Studio, for
 example): a model runner such as Ollama or MLX alone has no tools to call.
 
-What the AI does is visible: the first change opens the MultiPlace window if it is closed, and a line
+What the AI does is visible: the first change opens the MultiProapp window if it is closed, and a line
 there says who does what, on that clone's page. What it cannot do: erase anything for good (a clone
 goes to the Trash and can come back), force an app to quit, or write files that hold a login.
 
@@ -376,7 +376,7 @@ cd rust && cargo build --release
 bash app/build.sh
 ```
 
-The first produces `multiplace` (or `multiplace.exe`); the second builds the macOS menu-bar app with
+The first produces `multiproapp` (or `multiproapp.exe`); the second builds the macOS menu-bar app with
 plain `swiftc` — no Xcode project — installs it to `~/Applications`, and lays out a DMG.
 
 ---
@@ -384,17 +384,17 @@ plain `swiftc` — no Xcode project — installs it to `~/Applications`, and lay
 ## Repository layout
 
 ```
-multiplace                 the macOS/Linux CLI — 27 commands, one bash file
-multiplace.ps1             the Windows CLI — profile commands only
-app/MultiPlace.swift       the earlier menu bar app (AppKit), no longer shipped
-app/build.sh             swiftc build + DMG layout, no Xcode required
-app/make-assets.swift    icon and DMG background, drawn with CoreGraphics
-rust/crates/multiplace-core   paths, process matching, launching, profiles
-rust/crates/multiplace-gui    the desktop app and the macOS menu bar app (Tauri)
-rust/crates/multiplace-cli    the portable command-line front end
-docs/                    research report, experiment results
-scripts/test-windows.ps1 one-command Windows verification run
-.github/workflows/ci.yml build + real-app integration tests on all three OSes
+multiproapp                 the macOS/Linux CLI — 27 commands, one bash file
+multiproapp.ps1             the Windows CLI — profile commands only
+app/MultiProapp.swift       the earlier menu bar app (AppKit), no longer shipped
+app/build.sh                swiftc build + DMG layout, no Xcode required
+app/make-assets.swift       icon and DMG background, drawn with CoreGraphics
+rust/crates/multiproapp-core  paths, process matching, launching, profiles
+rust/crates/multiproapp-gui   the desktop app and the macOS menu bar app (Tauri)
+rust/crates/multiproapp-cli   the portable command-line front end
+docs/                       research report, experiment results
+scripts/test-windows.ps1    one-command Windows verification run
+.github/workflows/ci.yml    build + real-app integration tests on all three OSes
 ```
 
 ## Testing
@@ -432,7 +432,7 @@ that turned out to do nothing, and the session files whose deletion left an app 
 
 **MIT** — see [`LICENSE`](LICENSE). Use it, fork it, ship it.
 
-MultiPlace is an independent project. It is not affiliated with or endorsed by any of the
+MultiProapp is an independent project. It is not affiliated with or endorsed by any of the
 applications it launches, and their names are used only to describe compatibility. It contains no
 code taken from them, modifies none of them, and circumvents no protection in any of them: it
 passes a documented Chromium command-line flag to a binary it leaves untouched.

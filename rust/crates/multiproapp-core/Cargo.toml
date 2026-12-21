@@ -1,0 +1,22 @@
+[package]
+name = "multiproapp-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+directories.workspace = true
+sysinfo.workspace = true
+zip.workspace = true
+tar.workspace = true
+flate2.workspace = true
+rusqlite.workspace = true
+
+# folder junctions without starting `cmd` for each one
+[target.'cfg(windows)'.dependencies]
+junction = { version = "2.1", default-features = false }
+# closing a clone's windows politely
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

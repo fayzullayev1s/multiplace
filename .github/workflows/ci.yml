@@ -37,10 +37,10 @@ jobs:
           workspaces: rust
 
       - name: Lint
-        run: cargo clippy -p multiplace-core -p multiplace-cli --all-targets -- -D warnings
+        run: cargo clippy -p multiproapp-core -p multiproapp-cli --all-targets -- -D warnings
 
       - name: Unit tests
-        run: cargo test -p multiplace-core --lib
+        run: cargo test -p multiproapp-core --lib
 
       # The important one. On Windows this drives Edge; on Linux it skips unless a browser is present.
       - name: Integration test against a real app
@@ -57,13 +57,13 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: multiplace.exe
+            artifact: multiproapp.exe
           - os: macos-latest
             target: aarch64-apple-darwin
-            artifact: multiplace
+            artifact: multiproapp
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact: multiplace
+            artifact: multiproapp
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -72,17 +72,17 @@ jobs:
           workspaces: rust
 
       - name: Build release
-        run: cargo build --release -p multiplace-cli --bin multiplace
+        run: cargo build --release -p multiproapp-cli --bin multiproapp
 
       - name: Stage artifact
         shell: bash
         run: |
           mkdir -p dist
-          cp "target/release/${{ matrix.artifact }}" "dist/multiplace-${{ matrix.target }}${{ matrix.os == 'windows-latest' && '.exe' || '' }}"
+          cp "target/release/${{ matrix.artifact }}" "dist/multiproapp-${{ matrix.target }}${{ matrix.os == 'windows-latest' && '.exe' || '' }}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: multiplace-${{ matrix.target }}
+          name: multiproapp-${{ matrix.target }}
           path: rust/dist/*
           if-no-files-found: error
 
@@ -97,19 +97,19 @@ jobs:
           - os: windows-latest
             # cargo names the binary after the CRATE; tauri.conf's productName only renames the
             # bundled installer, not target/release/<bin>
-            artifact: multiplace-gui.exe
-            shipped: MultiPlace.exe
-            name: multiplace-gui-windows
+            artifact: multiproapp-gui.exe
+            shipped: MultiProapp.exe
+            name: multiproapp-gui-windows
           - os: macos-latest
-            artifact: multiplace-gui
-            shipped: MultiPlace
-            name: multiplace-gui-macos
+            artifact: multiproapp-gui
+            shipped: MultiProapp
+            name: multiproapp-gui-macos
           # 22.04, not latest: an AppImage only runs on systems with a glibc at least as new as
           # the one it was built against, so the older base reaches more distros.
           - os: ubuntu-22.04
-            artifact: multiplace-gui
-            shipped: MultiPlace-linux-x86_64
-            name: multiplace-gui-linux
+            artifact: multiproapp-gui
+            shipped: MultiProapp-linux-x86_64
+            name: multiproapp-gui-linux
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -130,12 +130,12 @@ jobs:
             librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev patchelf file
 
       - name: Build the desktop UI
-        run: cargo build --release -p multiplace-gui
+        run: cargo build --release -p multiproapp-gui
 
       # The window runs under a CSP that drops inline style attributes; this is the test that
       # keeps them out of the UI. It lives in the GUI crate, which no other job builds.
       - name: Test the desktop UI
-        run: cargo test -p multiplace-gui
+        run: cargo test -p multiproapp-gui
 
       # The bundler is what produces an INSTALLER. A bare .exe is registered nowhere by Windows, so
       # it never lands in the Start Menu; the NSIS installer creates the Start Menu entry, the icon
@@ -148,7 +148,7 @@ jobs:
       # No continue-on-error here: the previous attempt failed on a bad flag and the job still went
       # green, shipping an artifact with no installer in it.
       - name: Bundle installer
-        working-directory: rust/crates/multiplace-gui
+        working-directory: rust/crates/multiproapp-gui
         run: cargo tauri build
 
       - name: Stage

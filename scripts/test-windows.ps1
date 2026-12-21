@@ -1,4 +1,4 @@
-# MultiPlace — Windows verification run.
+# MultiProapp — Windows verification run.
 #
 # Everything in this repository was written on a Mac. This script is what turns "Windows is
 # designed for" into "Windows is tested", and it is deliberately noisy about which half failed.
@@ -46,8 +46,8 @@ else       { Write-Host "   edge    : NOT FOUND — the live test will skip, not
 Push-Location $rust
 try {
     Section "1/4  build"
-    cargo build --release --bin multiplace
-    if ($LASTEXITCODE -eq 0) { Ok "multiplace.exe built"; $results['build'] = $true }
+    cargo build --release --bin multiproapp
+    if ($LASTEXITCODE -eq 0) { Ok "multiproapp.exe built"; $results['build'] = $true }
     else                     { Bad "build failed";      $results['build'] = $false; return }
 
     Section "2/4  unit tests"
@@ -65,9 +65,9 @@ try {
     else                     { Bad "live app test"; $results['live'] = $false }
 
     Section "4/4  end-to-end CLI against a real app"
-    $exe  = Join-Path $rust 'target\release\multiplace.exe'
-    $demo = Join-Path ([System.IO.Path]::GetTempPath()) ("multiplace-win-" + [guid]::NewGuid().ToString('N').Substring(0,8))
-    $env:MULTIPLACE_HOME = $demo
+    $exe  = Join-Path $rust 'target\release\multiproapp.exe'
+    $demo = Join-Path ([System.IO.Path]::GetTempPath()) ("multiproapp-win-" + [guid]::NewGuid().ToString('N').Substring(0,8))
+    $env:MULTIPROAPP_HOME = $demo
     try {
         & $exe --version
         & $exe new  "Microsoft Edge" work
@@ -90,7 +90,7 @@ try {
         else            { Bad "still running after stop — graceful quit needs an escalation policy" }
         $results['e2e'] = ($ranOk -and $stoppedOk)
     } finally {
-        Remove-Item env:MULTIPLACE_HOME -ErrorAction SilentlyContinue
+        Remove-Item env:MULTIPROAPP_HOME -ErrorAction SilentlyContinue
         if (Test-Path $demo) { Remove-Item -Recurse -Force $demo -ErrorAction SilentlyContinue }
     }
 } finally {

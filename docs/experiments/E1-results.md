@@ -7,7 +7,7 @@
 
 ## E1a — Does `open -n` propagate custom env to the launched app?
 
-**Method:** built a throwaway probe `.app` (bundle id `com.multiplace.e1probe`) whose executable writes
+**Method:** built a throwaway probe `.app` (bundle id `com.multiproapp.e1probe`) whose executable writes
 `$HOME`, a custom var, and its pid/ppid to a file. Launched twice: directly, and via
 `HOME=<fake> MG_TEST=via-open-n open -n E1Probe.app`.
 

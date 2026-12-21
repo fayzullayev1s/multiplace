@@ -1,25 +1,25 @@
-# MultiPlace on Windows
+# MultiProapp on Windows
 
-> **Tested on Windows 11 (2026-12-20, MultiPlace 0.5.0).** `multiplace.ps1` now parses and runs in the
+> **Tested on Windows 11 (2026-12-20, MultiProapp 0.5.0).** `multiproapp.ps1` now parses and runs in the
 > PowerShell that comes with Windows (5.1). Tried there: `help`, `doctor`, `apps`, `scan`, `new`, `list`,
 > `launch` (a profile folder with a space in its path), `stop`, `clone`, `rename` and `trash list`.
 > The commands not in that list, and the defects in the table below, were not checked. For daily use the
-> desktop app (`MultiPlace.exe`) is the tested way.
+> desktop app (`MultiProapp.exe`) is the tested way.
 
 ## There is no build step
 
-Nothing to compile or install. The Windows CLI is one file — `multiplace.ps1` — that you run with the
+Nothing to compile or install. The Windows CLI is one file — `multiproapp.ps1` — that you run with the
 PowerShell already in Windows. No `.exe`, no installer, no dependencies.
 
-The macOS menu-bar app (`app/MultiPlace.swift`) is **AppKit, so it is macOS-only**. There is no Windows
+The macOS menu-bar app (`app/MultiProapp.swift`) is **AppKit, so it is macOS-only**. There is no Windows
 GUI in any form, and porting it would be a rewrite, not a port.
 
 ## Running it
 
 ```powershell
-# from the folder containing multiplace.ps1
-powershell -ExecutionPolicy Bypass -File .\multiplace.ps1 doctor
-powershell -ExecutionPolicy Bypass -File .\multiplace.ps1 apps
+# from the folder containing multiproapp.ps1
+powershell -ExecutionPolicy Bypass -File .\multiproapp.ps1 doctor
+powershell -ExecutionPolicy Bypass -File .\multiproapp.ps1 apps
 ```
 
 `-ExecutionPolicy Bypass` applies to that one run only — it changes nothing permanently. To avoid
@@ -29,7 +29,7 @@ typing it every time, allow local scripts for your user once:
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
 
-If the file came from the internet, unblock it first: `Unblock-File .\multiplace.ps1`.
+If the file came from the internet, unblock it first: `Unblock-File .\multiproapp.ps1`.
 
 ## What exists on Windows today
 
@@ -40,13 +40,13 @@ Profiles use the same lever as macOS — `--user-data-dir=<folder>` — which is
 so it is expected to work. Windows is in one way *easier*: it has no "one instance per app" rule to
 defeat, so a second instance just starts.
 
-Profiles live in `%APPDATA%\MultiPlace\Profiles\<app>\<profile>\data`.
+Profiles live in `%APPDATA%\MultiProapp\Profiles\<app>\<profile>\data`.
 
 ## What does NOT exist on Windows
 
 Everything else: `backup`, `restore`, `migrate-list`, `session-check`, `session-backup`,
 `session-restore`, `app-export`, `app-import`, `sessions`, `transfer`, `export`, `import`,
-`list-installed`, `install-stub`. Use the macOS/Linux `multiplace` for those.
+`list-installed`, `install-stub`. Use the macOS/Linux `multiproapp` for those.
 
 A port of them exists in draft but is **not shipped**: an adversarial review found a defect that would
 sweep the Windows Credential Manager vault and DPAPI master keys into a backup archive. It will not be
@@ -58,7 +58,7 @@ These are real and unfixed — read before trusting it. (`stop` no longer kills:
 
 | Defect | Consequence |
 |---|---|
-| `trash purge` has no containment check | It runs `Remove-Item -Recurse -Force` without verifying the path is inside MultiPlace's own folder. The bash version has that guard; this does not. |
+| `trash purge` has no containment check | It runs `Remove-Item -Recurse -Force` without verifying the path is inside MultiProapp's own folder. The bash version has that guard; this does not. |
 | Profile names reject spaces and `_` | `"Work Account"` is valid on macOS and refused here. |
 | `registry.local` uses `;` | macOS/Linux writes `|`. The two files are mutually unreadable — do not copy one between machines. |
 | The `chatgpt` entry is wrong | The Windows ChatGPT ships as an **MSIX Store app**, which redirects its writes into `%LOCALAPPDATA%\Packages\…`. `--user-data-dir` cannot escape that, so profiles cannot work for it. |
@@ -70,10 +70,10 @@ These are real and unfixed — read before trusting it. (`stop` no longer kills:
 Run these and report the exact output:
 
 ```powershell
-.\multiplace.ps1 doctor          # environment + paths it resolved
-.\multiplace.ps1 apps            # which built-in apps it actually found installed
-.\multiplace.ps1 scan            # does discovery find your Electron apps?
-.\multiplace.ps1 probe notion    # does the app honour --user-data-dir=?
+.\multiproapp.ps1 doctor          # environment + paths it resolved
+.\multiproapp.ps1 apps            # which built-in apps it actually found installed
+.\multiproapp.ps1 scan            # does discovery find your Electron apps?
+.\multiproapp.ps1 probe notion    # does the app honour --user-data-dir=?
 ```
 
 `probe` is the important one: it launches the app into a throwaway folder for ~10 s and reports

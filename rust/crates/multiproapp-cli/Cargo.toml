@@ -1,0 +1,12 @@
+[package]
+name = "multiproapp-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "multiproapp"
+path = "src/main.rs"
+
+[dependencies]
+multiproapp-core = { path = "../multiproapp-core" }

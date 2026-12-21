@@ -1,7 +1,7 @@
-# MultiPlace — macOS Multi-Profile Application Launcher
+# MultiProapp — macOS Multi-Profile Application Launcher
 ## Research, Feasibility, and Architecture Design Report
 
-**Product name:** MultiPlace (chosen in the spirit of "multigravity"; folder renamed "App cloner" → "MultiPlace" on 2026-07-17)
+**Product name:** MultiProapp (chosen in the spirit of "multigravity"; folder renamed "App cloner" → "MultiProapp" on 2026-07-17)
 **Status:** Research phase — Phase 0 experiments E1 + E2-core already executed (see update box below and `experiments/E1-results.md`)
 **Date:** 2026-07-15
 
@@ -543,7 +543,7 @@ An adapter is a **declarative manifest + optional code hooks**:
 Proposed on-disk layout (all product state in one user-domain root — deletable in one gesture):
 
 ```
-~/Library/Application Support/MultiPlace/
+~/Library/Application Support/MultiProapp/
 ├── config.json                     # product settings (schema-versioned)
 ├── adapters/                       # user-supplied adapter manifests
 ├── logs/                           # rotating launcher + probe logs
@@ -559,7 +559,7 @@ Proposed on-disk layout (all product state in one user-domain root — deletable
         │   └── home/               # the overridden HOME root
         │       └── Library/Application Support/Claude/…
         └── Personal/…
-~/Applications/MultiPlace/
+~/Applications/MultiProapp/
     └── Claude – Work.app           # generated wrapper (CFBundleIdentifier
                                     #   com.appcloner.profile.<uuid>, own icon badge)
 ```
@@ -633,13 +633,13 @@ Principles (constraint-driven):
 | F1 | App ignores `HOME` → writes to real `~/Library` (silent non-isolation) | Dynamic probe (§17) diffing real-Library writes | Verdict downgraded to `leaked`; profile launch blocked with explanation |
 | F2 | App enforces single instance (mach service / in-app) → second launch dies or focuses first | Probe step (c); supervisor sees instant exit | Verdict `unsupported-concurrent`; still allow *serial* profile switching |
 | F3 | App update changes storage paths / flag behavior | Bundle version change → re-probe | Adapter update; profile data migration assistant; block launch until re-verified |
-| F4 | Profile deletion catastrophe (symlink escape, wrong target) | Pre-delete: resolve real path, require prefix `…/MultiPlace/Profiles/`, refuse if symlink in path | Staged `Trash/` with 30-day retention; delete never touches the app bundle by construction |
+| F4 | Profile deletion catastrophe (symlink escape, wrong target) | Pre-delete: resolve real path, require prefix `…/MultiProapp/Profiles/`, refuse if symlink in path | Staged `Trash/` with 30-day retention; delete never touches the app bundle by construction |
 | F5 | Malicious/corrupt import archive (path traversal — multigravity's real gap 🟢) | Validate every member: relative, no `..`, no symlinks/hardlinks, size caps | Reject archive wholesale; log reason |
 | F6 | Concurrent CLI+GUI mutation of one profile | Per-profile lock file with pid+timestamp | Stale-lock detection (dead pid) with user-visible override |
 | F7 | Crash mid-create/mid-clone → half-built profile | Manifests written last (atomic rename) — dirs without valid manifest are quarantined on next start | `doctor` command offers repair/remove of quarantined dirs |
 | F8 | `open -n` env not propagated / LS caching oddities | Probe verifies env actually reached the child (adapter writes canary path) | Fallback: direct spawn of `Contents/MacOS/<exec>` (loses some LS niceties — documented) |
 | F9 | Deep link / notification routed to "wrong" profile instance | Not fixable in Arch A (bundle-ID-global) | Documented limitation; long-term VM tier resolves it |
-| F10 | Product uninstall leaves orphan wrappers/profiles | Uninstaller enumerates from manifest DB, confirms, stages to Trash | `Trash/` retention; wrappers all live under `~/Applications/MultiPlace/` for one-sweep removal |
+| F10 | Product uninstall leaves orphan wrappers/profiles | Uninstaller enumerates from manifest DB, confirms, stages to Trash | `Trash/` retention; wrappers all live under `~/Applications/MultiProapp/` for one-sweep removal |
 
 Every destructive operation: confirmation → staged (recoverable) → logged with before/after inventory.
 Rollback plans: creation (delete quarantined dir), clone (delete target), import (reject-all), delete
@@ -669,7 +669,7 @@ Intel note: E1–E10 rerun on one Intel Mac before MVP ships (mechanisms are arc
 
 1. ⚪ **E1 outcome** — env propagation through `open -n` decides launcher plumbing (blocker, Phase 0).
 2. ⚪ **ChatGPT/Gemini verdicts** (E4/E6) — decides whether "partial" tier exists in MVP marketing.
-3. ✅ **Resolved 2026-07-15:** product renamed **"MultiPlace"** (multigravity-style, understandable;
+3. ✅ **Resolved 2026-07-15:** product renamed **"MultiProapp"** (multigravity-style, understandable;
    avoids the "cloner" framing that implied B-style bundle copying). Folder renamed to match on 2026-07-17.
 4. ⚪ Distribution: Developer ID only (recommended) vs. eventual MAS build (sandbox likely
    incompatible with our launcher pattern 🟡).
